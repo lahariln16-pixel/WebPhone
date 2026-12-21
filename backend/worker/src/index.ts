@@ -8,6 +8,7 @@ interface Env {
 type PairState = "waiting" | "claimed" | "approved";
 
 interface PairRecord {
+  [key: string]: string | number | null;
   code_hash: string;
   browser_hash: string;
   claim_hash: string | null;
@@ -142,7 +143,7 @@ export class PairingSession extends DurableObject<Env> {
     return { ok: true };
   }
 
-  complete(claimSecret: string): { deviceToken: string } | { error: string } {
+  async complete(claimSecret: string): Promise<{ deviceToken: string } | { error: string }> {
     const row = this.ctx.storage.sql.exec<PairRecord>("SELECT * FROM pairing WHERE id = 1").toArray()[0];
     if (!row || !row.claim_hash || !safeEqual(row.claim_hash, await sha256(claimSecret))) return { error: "unauthorized" };
     if (Date.now() > row.expires_at) return { error: "pairing_expired" };
@@ -203,7 +204,7 @@ export default {
       if (url.pathname === "/api/pair/complete") {
         const claimSecret = requiredString(body, "claimSecret", 128);
         if (!claimSecret) return json({ error: "missing_claim_secret" }, 400, headers);
-        const result = session.complete(claimSecret);
+        const result = await session.complete(claimSecret);
         return "error" in result ? json({ error: result.error }, 401, headers) : json(result, 200, headers);
       }
 
