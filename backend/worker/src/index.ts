@@ -96,6 +96,39 @@ export class PairingSession extends DurableObject<Env> {
     if (!row || row.state !== "paired" || !row.device_token_hash || !equal(row.device_token_hash,await hash(token))) return { error:"device_revoked_or_invalid" };
     return { connected:true, deviceName:row.device_name };
   }
+  async fetch(request: Request): Promise<Response> {
+    if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") return json({ error: "websocket_upgrade_required" }, 426);
+    const url = new URL(request.url);
+    const role = url.searchParams.get("role");
+    const credential = url.searchParams.get("credential");
+    if ((role !== "browser" && role !== "device") || !credential || credential.length > 128) return json({ error: "invalid_signal_credentials" }, 401);
+    const row = this.ctx.storage.sql.exec<PairRecord>("SELECT * FROM pairing WHERE id=1").toArray()[0];
+    if (!row || row.state !== "paired") return json({ error: "device_not_paired" }, 401);
+    const supplied = await hash(credential);
+    const expected = role === "browser" ? row.browser_hash : (row.device_token_hash ?? "");
+    if (!expected || !equal(expected, supplied)) return json({ error: "unauthorized" }, 401);
+    const pair = new WebSocketPair();
+    const client = pair[0], server = pair[1];
+    this.ctx.acceptWebSocket(server, [role]);
+    server.serializeAttachment({ role });
+    return new Response(null, { status: 101, webSocket: client });
+  }
+
+  webSocketMessage(socket: WebSocket, message: string | ArrayBuffer) {
+    const raw = typeof message === "string" ? message : new TextDecoder().decode(message);
+    if (raw.length > 65536) { socket.close(1009, "Signal too large"); return; }
+    let data: unknown;
+    try { data = JSON.parse(raw); } catch { socket.close(1003, "Invalid JSON"); return; }
+    if (!data || typeof data !== "object" || Array.isArray(data)) { socket.close(1003, "Invalid signal"); return; }
+    const type = (data as Record<string, unknown>).type;
+    if (type !== "offer" && type !== "answer" && type !== "ice" && type !== "hangup") { socket.close(1008, "Unsupported signal"); return; }
+    const attachment = socket.deserializeAttachment() as { role?: string } | null;
+    const targetRole = attachment?.role === "browser" ? "device" : "browser";
+    const payload = JSON.stringify(data);
+    for (const peer of this.ctx.getWebSockets(targetRole)) { try { peer.send(payload); } catch { peer.close(1011, "Signal delivery failed"); } }
+  }
+
+  webSocketClose(socket: WebSocket, code: number, reason: string) { try { socket.close(code, reason); } catch {} }
   revoke(secretHash: string) {
     const row = this.ctx.storage.sql.exec<PairRecord>("SELECT * FROM pairing WHERE id=1").toArray()[0];
     if (!row || !equal(row.browser_hash,secretHash)) return { error:"unauthorized" };
@@ -109,8 +142,15 @@ export default {
     const allowed = (env.ALLOWED_ORIGINS ?? "").split(",").map(x=>x.trim()).filter(Boolean);
     if (origin && !allowed.includes(origin)) return json({error:"origin_not_allowed"},403,headers);
     if (request.method === "OPTIONS") return new Response(null,{status:204,headers});
+    const url = new URL(request.url), path = url.pathname;
+    if (request.method === "GET" && path === "/api/stream") {
+      const pairId = url.searchParams.get("pairId") ?? "", role = url.searchParams.get("role") ?? "", credential = url.searchParams.get("credential") ?? "";
+      if (!/^[a-f0-9]{32}$/.test(pairId) || (role !== "browser" && role !== "device") || !credential) return json({error:"invalid_signal_credentials"},400,headers);
+      const internal = new Request("https://pairing-session/signal?role=" + encodeURIComponent(role) + "&credential=" + encodeURIComponent(credential), request);
+      return env.PAIRINGS.getByName(pairId).fetch(internal);
+    }
     if (request.method !== "POST") return json({error:"method_not_allowed"},405,headers);
-    const path = new URL(request.url).pathname, b = await bodyOf(request);
+    const b = await bodyOf(request);
     if (!b) return json({error:"invalid_json_body"},400,headers);
     try {
       if (path === "/api/pair/start") {
