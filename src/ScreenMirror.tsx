@@ -3,7 +3,7 @@ import { Monitor, Play, Square, Wifi, MousePointer2, ArrowLeft, Home, Layers, Be
 
 type SavedDevice = { pairId: string; browserSecret: string; apiUrl: string; deviceName: string };
 type PointerStart = { x: number; y: number; at: number; pointerId: number };
-type SharedFile = { id: string; name: string; mimeType: string; size: number; modified: number; directory: boolean };
+type SharedFile = { id: string; name: string; mimeType: string; size: number; modified: number; directory: boolean };\ntype PhoneApp = { packageName: string; label: string };\ntype AppUsage = { packageName: string; label: string; foregroundMs: number; lastUsed: number };
 export default function ScreenMirror() {
   const video = useRef<HTMLVideoElement>(null);
   const socket = useRef<WebSocket | null>(null);
@@ -17,7 +17,7 @@ export default function ScreenMirror() {
   const [controlReady, setControlReady] = useState(false);
   const [keyboardText, setKeyboardText] = useState("");
   const [notifications, setNotifications] = useState<Array<{id:string;app:string;title:string;text:string;postedAt:number}>>([]);
-  const [files, setFiles] = useState<SharedFile[]>([]);
+  const [files, setFiles] = useState<SharedFile[]>([]);\n  const [apps, setApps] = useState<PhoneApp[]>([]);\n  const [appSearch, setAppSearch] = useState("");\n  const [appsStatus, setAppsStatus] = useState("Connect to load installed apps.");\n  const [usage, setUsage] = useState<AppUsage[]>([]);\n  const [usageStatus, setUsageStatus] = useState("Usage Access is optional. Enable it in Android settings to view the last 24 hours.");
   const [folderStack, setFolderStack] = useState<Array<{ id: string | null; name: string }>>([{ id: null, name: "Shared folder" }]);
   const [fileStatus, setFileStatus] = useState("Connect and choose a shared folder on Android.");
   const [transferStatus, setTransferStatus] = useState("");
@@ -75,7 +75,22 @@ export default function ScreenMirror() {
             dataEvent.channel.onmessage = (messageEvent) => {
               try {
                 const message = JSON.parse(String(messageEvent.data)) as { type: string; requestId?: string; items?: SharedFile[]; error?: string };
-                if (message.type === "phone_notification") {
+                if (message.type === "apps_list_result") {
+                  const result = message as typeof message & { apps?: PhoneApp[] };
+                  setApps(Array.isArray(result.apps) ? result.apps : []);
+                  setAppsStatus((result.apps?.length ?? 0) + " launchable apps found");
+                } else if (message.type === "apps_error") {
+                  setAppsStatus(message.error || "Could not list apps.");
+                } else if (message.type === "app_launch_result") {
+                  const result = message as typeof message & { success?: boolean; packageName?: string; error?: string };
+                  setAppsStatus(result.success ? "Launch request sent." : (result.error || "App launch failed."));
+                } else if (message.type === "usage_stats_result") {
+                  const result = message as typeof message & { items?: AppUsage[] };
+                  setUsage(Array.isArray(result.items) ? result.items : []);
+                  setUsageStatus("Top app usage · last 24 hours");
+                } else if (message.type === "usage_stats_error") {
+                  setUsageStatus(message.error || "Could not read app usage.");
+                } else if (message.type === "phone_notification") {
                   const notice = message as {app?:string;title?:string;text?:string;postedAt?:number};
                   setNotifications(current => [{id:crypto.randomUUID(),app:notice.app || "Android",title:notice.title || "Notification",text:notice.text || "",postedAt:notice.postedAt || Date.now()},...current].slice(0,30));
                 } else if (message.type === "files_list") {
@@ -176,6 +191,29 @@ export default function ScreenMirror() {
 
   const sendGesture = (payload: Record<string, number | string>) => {
     if (control.current?.readyState === "open") control.current.send(JSON.stringify(payload));
+  };
+
+  const refreshApps = () => {
+    if (control.current?.readyState !== "open") { setAppsStatus("Connect the phone live session first."); return; }
+    setAppsStatus("Loading installed apps…");
+    sendGesture({ type: "apps_list", requestId: crypto.randomUUID() });
+  };
+
+  const launchApp = (app: PhoneApp) => {
+    if (!controlReady) return;
+    setAppsStatus("Opening " + app.label + "…");
+    sendGesture({ type: "app_launch", requestId: crypto.randomUUID(), packageName: app.packageName });
+  };
+
+  const refreshUsage = () => {
+    if (control.current?.readyState !== "open") { setUsageStatus("Connect the phone live session first."); return; }
+    setUsageStatus("Reading usage statistics…");
+    sendGesture({ type: "usage_stats", requestId: crypto.randomUUID() });
+  };
+
+  const formatDuration = (ms: number) => {
+    const minutes = Math.floor(ms / 60000);
+    return minutes >= 60 ? Math.floor(minutes / 60) + "h " + (minutes % 60) + "m" : minutes + "m";
   };
 
   const refreshFiles = () => {
@@ -316,6 +354,19 @@ export default function ScreenMirror() {
       <small>Text is sent only when you press Send. Password fields are blocked; insertion appends or replaces the selected text.</small>
     </form>
     {error && <div className="mirror-error">{error}</div>}
+    <section className="phone-apps">
+      <div className="phone-apps-heading">
+        <div><label>INSTALLED APPS</label><p>{appsStatus}</p></div>
+        <button type="button" onClick={refreshApps} disabled={!controlReady}>Refresh apps</button>
+      </div>
+      <input className="phone-app-search" aria-label="Search installed apps" placeholder="Search apps…" value={appSearch} onChange={event => setAppSearch(event.target.value)} />
+      {apps.length ? <div className="phone-app-list">{apps.filter(app => (app.label + " " + app.packageName).toLowerCase().includes(appSearch.toLowerCase())).map(app =>
+        <div className="phone-app-row" key={app.packageName}><span className="phone-app-mark">{app.label.slice(0,1).toUpperCase()}</span><span className="phone-app-name"><b>{app.label}</b><small>{app.packageName}</small></span><button type="button" disabled={!controlReady} onClick={() => launchApp(app)}>Open</button></div>)}</div>
+        : <div className="phone-app-empty">Connect the phone and select Refresh apps to load launchable apps.</div>}
+      <div className="phone-usage-heading"><div><label>APP USAGE · 24 HOURS</label><p>{usageStatus}</p></div><button type="button" onClick={refreshUsage} disabled={!controlReady}>Refresh usage</button></div>
+      {usage.length ? <div className="phone-usage-list">{usage.map(item => <div className="phone-usage-row" key={item.packageName}><span>{item.label}</span><b>{formatDuration(item.foregroundMs)}</b></div>)}</div> : <div className="phone-app-empty">Usage details appear here after Usage Access is enabled on Android.</div>}
+      <small className="phone-files-note">App listing and launch are limited to launcher-visible apps. Usage statistics require the separate Android Usage Access setting and are requested only when you press Refresh usage.</small>
+    </section>
     <section className="phone-notifications">
       <div className="phone-notifications-heading"><div><label>PHONE NOTIFICATIONS</label><p>{notifications.length ? "Live notifications · newest first" : "Enable notification access in the Android companion app, then keep screen sharing active."}</p></div><button type="button" onClick={() => setNotifications([])} disabled={!notifications.length}>Clear</button></div>
       {notifications.length ? <div className="phone-notification-list">{notifications.map(item => <article className="phone-notification" key={item.id}><div><b>{item.title}</b><small>{item.app} · {new Date(item.postedAt).toLocaleTimeString()}</small></div><p>{item.text}</p></article>)}</div> : <div className="phone-notifications-empty">No notifications received in this session.</div>}
