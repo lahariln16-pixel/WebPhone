@@ -3,6 +3,7 @@ import { Monitor, Play, Square, Wifi, MousePointer2, ArrowLeft, Home, Layers, Be
 
 type SavedDevice = { pairId: string; browserSecret: string; apiUrl: string; deviceName: string };
 type PointerStart = { x: number; y: number; at: number; pointerId: number };
+type SharedFile = { id: string; name: string; mimeType: string; size: number; modified: number; directory: boolean };
 export default function ScreenMirror() {
   const video = useRef<HTMLVideoElement>(null);
   const socket = useRef<WebSocket | null>(null);
@@ -15,6 +16,8 @@ export default function ScreenMirror() {
   const [listening, setListening] = useState(false);
   const [controlReady, setControlReady] = useState(false);
   const [keyboardText, setKeyboardText] = useState("");
+  const [files, setFiles] = useState<SharedFile[]>([]);
+  const [fileStatus, setFileStatus] = useState("Connect and choose a shared folder on Android.");
   const pendingIce = useRef<RTCIceCandidateInit[]>([]);
   const remoteReady = useRef(false);
 
@@ -63,6 +66,17 @@ export default function ScreenMirror() {
             if (dataEvent.channel.label !== "webphone-control") { dataEvent.channel.close(); return; }
             control.current = dataEvent.channel;
             dataEvent.channel.onopen = () => { setControlReady(true); setStatus("Live · remote touch ready"); };
+            dataEvent.channel.onmessage = (messageEvent) => {
+              try {
+                const message = JSON.parse(String(messageEvent.data)) as { type: string; requestId?: string; items?: SharedFile[]; error?: string };
+                if (message.type === "files_list") {
+                  setFiles(Array.isArray(message.items) ? message.items : []);
+                  setFileStatus(String(message.items?.length ?? 0) + " items in the shared folder");
+                } else if (message.type === "files_error") {
+                  setFileStatus(message.error || "Could not read the shared folder.");
+                }
+              } catch { setFileStatus("Received an unreadable file response."); }
+            };
             dataEvent.channel.onclose = () => setControlReady(false);
             dataEvent.channel.onerror = () => { setControlReady(false); setError("Remote-control data channel failed."); };
           };
@@ -117,6 +131,20 @@ export default function ScreenMirror() {
 
   const sendGesture = (payload: Record<string, number | string>) => {
     if (control.current?.readyState === "open") control.current.send(JSON.stringify(payload));
+  };
+
+  const refreshFiles = () => {
+    if (control.current?.readyState !== "open") { setFileStatus("Connect the phone live session first."); return; }
+    setFiles([]);
+    setFileStatus("Reading shared folder…");
+    sendGesture({ type: "files_list", requestId: crypto.randomUUID() });
+  };
+
+  const formatSize = (size: number) => {
+    if (size < 0) return "Size unavailable";
+    if (size < 1024) return size + " B";
+    if (size < 1024 * 1024) return (size / 1024).toFixed(1) + " KB";
+    return (size / (1024 * 1024)).toFixed(1) + " MB";
   };
 
   const sendKeyboardText = (event: FormEvent) => {
@@ -178,6 +206,19 @@ export default function ScreenMirror() {
       <small>Text is sent only when you press Send. Password fields are blocked; insertion appends or replaces the selected text.</small>
     </form>
     {error && <div className="mirror-error">{error}</div>}
+    <section className="phone-files">
+      <div className="phone-files-heading">
+        <div><label>PHONE STORAGE</label><p>{fileStatus}</p></div>
+        <button type="button" onClick={refreshFiles} disabled={!controlReady}>Refresh folder</button>
+      </div>
+      {files.length === 0 ? <div className="phone-files-empty">No files to display yet. Choose a folder in the Android companion, then refresh.</div> :
+        <div className="phone-files-list">{files.map((file) => <div className="phone-file-row" key={file.id}>
+          <span className="phone-file-icon">{file.directory ? "▰" : "▤"}</span>
+          <span className="phone-file-name"><b>{file.name}</b><small>{file.directory ? "Folder" : file.mimeType}</small></span>
+          <span className="phone-file-size">{file.directory ? "—" : formatSize(file.size)}</span>
+        </div>)}</div>}
+      <small className="phone-files-note">This first file-browser milestone lists the contents of the one folder you explicitly shared on Android. File opening and transfers are being added next.</small>
+    </section>
     <div className="mirror-tip">1. Connect viewer here. 2. Start screen sharing on Android and approve the system prompt. 3. Enable WebPhone remote control in Android Accessibility settings. 4. Tap, swipe, or focus a non-password text field and send text.</div>
   </section>;
 }
