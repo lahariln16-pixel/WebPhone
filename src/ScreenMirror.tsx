@@ -1,26 +1,31 @@
-import { useEffect, useRef, useState } from "react";
-import { Monitor, Play, Square, Wifi } from "lucide-react";
+import { useEffect, useRef, useState, type PointerEvent } from "react";
+import { Monitor, Play, Square, Wifi, MousePointer2 } from "lucide-react";
 
 type SavedDevice = { pairId: string; browserSecret: string; apiUrl: string; deviceName: string };
+type PointerStart = { x: number; y: number; at: number; pointerId: number };
 export default function ScreenMirror() {
   const video = useRef<HTMLVideoElement>(null);
   const socket = useRef<WebSocket | null>(null);
   const peer = useRef<RTCPeerConnection | null>(null);
+  const control = useRef<RTCDataChannel | null>(null);
+  const pointerStart = useRef<PointerStart | null>(null);
   const [status, setStatus] = useState("Ready to connect");
   const [error, setError] = useState("");
   const [connected, setConnected] = useState(false);
   const [listening, setListening] = useState(false);
+  const [controlReady, setControlReady] = useState(false);
   const pendingIce = useRef<RTCIceCandidateInit[]>([]);
   const remoteReady = useRef(false);
 
   const stop = () => {
     if (socket.current?.readyState === WebSocket.OPEN) socket.current.send(JSON.stringify({ type: "hangup" }));
+    control.current?.close(); control.current = null;
     socket.current?.close();
     peer.current?.close();
     pendingIce.current = []; remoteReady.current = false;
     if (video.current) video.current.srcObject = null;
     socket.current = null; peer.current = null;
-    setConnected(false); setListening(false); setStatus("Disconnected");
+    setConnected(false); setListening(false); setControlReady(false); setStatus("Disconnected");
   };
 
   const connect = () => {
@@ -38,7 +43,7 @@ export default function ScreenMirror() {
     setStatus("Waiting for the phone's screen-sharing session…");
     ws.onopen = () => setStatus("Signaling connected. Now tap START SCREEN SHARING on Android.");
     ws.onerror = () => setError("Could not connect to signaling. Check the Worker deployment and trusted pairing.");
-    ws.onclose = () => { setListening(false); setConnected(false); if (peer.current) setStatus("Signaling connection closed"); };
+    ws.onclose = () => { setListening(false); setConnected(false); setControlReady(false); if (peer.current) setStatus("Signaling connection closed"); };
     ws.onmessage = async (event) => {
       try {
         const message = JSON.parse(String(event.data)) as { type: string; sdp?: string; candidate?: string; sdpMid?: string; sdpMLineIndex?: number };
@@ -52,6 +57,13 @@ export default function ScreenMirror() {
               void video.current.play().catch(() => {});
             }
             setConnected(true); setStatus("Live screen connected");
+          };
+          pc.ondatachannel = (dataEvent) => {
+            if (dataEvent.channel.label !== "webphone-control") { dataEvent.channel.close(); return; }
+            control.current = dataEvent.channel;
+            dataEvent.channel.onopen = () => { setControlReady(true); setStatus("Live · remote touch ready"); };
+            dataEvent.channel.onclose = () => setControlReady(false);
+            dataEvent.channel.onerror = () => { setControlReady(false); setError("Remote-control data channel failed."); };
           };
           pc.onicecandidate = (iceEvent) => {
             if (iceEvent.candidate && ws.readyState === WebSocket.OPEN) {
@@ -74,8 +86,10 @@ export default function ScreenMirror() {
           if (peer.current && remoteReady.current) await peer.current.addIceCandidate(candidate);
           else pendingIce.current.push(candidate);
         } else if (message.type === "hangup") {
+          control.current?.close(); control.current = null;
           peer.current?.close(); peer.current = null;
           pendingIce.current = []; remoteReady.current = false;
+          setControlReady(false);
           if (video.current) video.current.srcObject = null;
           setConnected(false); setStatus("Phone stopped screen sharing");
         }
@@ -85,15 +99,61 @@ export default function ScreenMirror() {
     };
   };
 
-  useEffect(() => () => { socket.current?.close(); peer.current?.close(); }, []);
+  const point = (event: PointerEvent<HTMLVideoElement>) => {
+    const element = video.current;
+    if (!element || !element.videoWidth || !element.videoHeight) return null;
+    const rect = element.getBoundingClientRect();
+    const scale = Math.min(rect.width / element.videoWidth, rect.height / element.videoHeight);
+    const shownWidth = element.videoWidth * scale;
+    const shownHeight = element.videoHeight * scale;
+    const left = rect.left + (rect.width - shownWidth) / 2;
+    const top = rect.top + (rect.height - shownHeight) / 2;
+    const x = (event.clientX - left) / shownWidth;
+    const y = (event.clientY - top) / shownHeight;
+    if (x < 0 || x > 1 || y < 0 || y > 1) return null;
+    return { x, y };
+  };
+
+  const sendGesture = (payload: Record<string, number | string>) => {
+    if (control.current?.readyState === "open") control.current.send(JSON.stringify(payload));
+  };
+
+  const onPointerDown = (event: PointerEvent<HTMLVideoElement>) => {
+    if (!controlReady) return;
+    const p = point(event);
+    if (!p) return;
+    pointerStart.current = { ...p, at: Date.now(), pointerId: event.pointerId };
+    event.currentTarget.setPointerCapture(event.pointerId);
+    event.preventDefault();
+  };
+
+  const onPointerUp = (event: PointerEvent<HTMLVideoElement>) => {
+    const start = pointerStart.current;
+    pointerStart.current = null;
+    if (!start || start.pointerId !== event.pointerId) return;
+    const end = point(event);
+    if (!end) return;
+    if (Math.hypot(end.x - start.x, end.y - start.y) < 0.025) {
+      sendGesture({ type: "tap", x: start.x, y: start.y });
+    } else {
+      sendGesture({ type: "swipe", x: start.x, y: start.y, x2: end.x, y2: end.y, durationMs: Math.max(120, Math.min(1200, Date.now() - start.at)) });
+    }
+    event.preventDefault();
+  };
+
+  useEffect(() => () => { control.current?.close(); socket.current?.close(); peer.current?.close(); }, []);
   return <section className="mirror-panel">
-    <div className="mirror-heading"><div><div className="eyebrow"><span className="eyebrow-line"/> WEBRTC LIVE VIEW</div><h2>Screen mirror</h2><p>Open this viewer first, then approve screen sharing on your Android phone.</p></div><span className={connected ? "mirror-live" : "mirror-idle"}><i/>{connected ? "LIVE" : "WAITING"}</span></div>
+    <div className="mirror-heading"><div><div className="eyebrow"><span className="eyebrow-line"/> WEBRTC LIVE VIEW</div><h2>Screen mirror & control</h2><p>Connect the viewer, then approve screen sharing on Android. Enable WebPhone in Accessibility settings for touch control.</p></div><span className={connected ? "mirror-live" : "mirror-idle"}><i/>{connected ? "LIVE" : "WAITING"}</span></div>
     <div className="mirror-video">
-      <video ref={video} autoPlay playsInline muted/>
+      <video ref={video} autoPlay playsInline muted
+        onPointerDown={onPointerDown} onPointerUp={onPointerUp}
+        onPointerCancel={() => { pointerStart.current = null; }}
+        style={{ cursor: controlReady ? "crosshair" : "default", touchAction: "none" }}/>
       {!connected && <div className="mirror-placeholder"><Monitor size={36}/><b>Your phone screen will appear here</b><span>WebRTC sends video peer-to-peer. The Worker relays signaling only.</span></div>}
     </div>
     <div className="mirror-controls">{!listening ? <button className="primary-btn" onClick={connect}><Play size={16}/> Connect viewer</button> : <button className="mirror-stop" onClick={stop}><Square size={15}/> Disconnect viewer</button>}<span><Wifi size={14}/>{status}</span></div>
+    <div className="mirror-control-status"><MousePointer2 size={15}/>{controlReady ? "Remote touch ready — click/tap or drag on the phone screen." : "Touch control waits for the WebRTC data channel and WebPhone Accessibility permission on Android."}</div>
     {error && <div className="mirror-error">{error}</div>}
-    <div className="mirror-tip">1. Click Connect viewer here. 2. Open WebPhone on Android. 3. Tap START SCREEN SHARING and approve Android's prompt. Keep the app's sharing notification visible while streaming.</div>
+    <div className="mirror-tip">1. Connect viewer here. 2. Start screen sharing on Android and approve the system prompt. 3. Enable WebPhone remote control in Android Accessibility settings. 4. Tap or swipe directly on the mirrored screen.</div>
   </section>;
 }
