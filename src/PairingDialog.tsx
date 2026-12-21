@@ -58,7 +58,7 @@ export default function PairingDialog({ onClose, onPaired }: Props) {
       try {
         const next = await request("/api/pair/status", { pairId: session.pairId, browserSecret: session.browserSecret }) as unknown as PairStatus;
         setStatus(next);
-        if (next.state === "approved" && next.deviceName) {
+        if (next.state === "approved" && next.deviceName && session.code) {
           window.clearInterval(timer.current);
           localStorage.setItem("webphone-paired-device", JSON.stringify({ pairId: session.pairId, browserSecret: session.browserSecret, deviceName: next.deviceName, apiUrl: apiUrl.trim().replace(/\/+$/, "") }));
           onPaired(next.deviceName);
