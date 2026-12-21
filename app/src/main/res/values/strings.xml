@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">WebPhone</string>
+    <string name="webphone_accessibility_description">Allows WebPhone to perform taps and gestures when you explicitly enable remote control.</string>
+</resources>
