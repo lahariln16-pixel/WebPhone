@@ -35,7 +35,9 @@ class MainActivity : Activity() {
     private lateinit var code: EditText
     private lateinit var device: EditText
     private lateinit var status: TextView
+    private lateinit var fileAccessStatus: TextView
     private val projectionRequest = 4102
+    private val folderRequest = 4103
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -94,6 +96,25 @@ class MainActivity : Activity() {
             setOnClickListener { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
         }
         card.addView(remote,LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT))
+        card.addView(space(16))
+        card.addView(label("FILE ACCESS",12,cyan,true))
+        fileAccessStatus = label("No shared folder selected",13,muted)
+        card.addView(fileAccessStatus)
+        val chooseFolder = Button(this).apply {
+            text = "CHOOSE A FOLDER TO SHARE"; isAllCaps = false
+            setOnClickListener {
+                val picker = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+                }
+                startActivityForResult(picker, folderRequest)
+            }
+        }
+        card.addView(chooseFolder,LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT))
+        val removeFolder = Button(this).apply {
+            text = "REMOVE FOLDER ACCESS"; isAllCaps = false
+            setOnClickListener { clearSharedFolder() }
+        }
+        card.addView(removeFolder,LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT))
         root.addView(card,LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT))
         root.addView(space(18))
         val reconnect=Button(this).apply {
@@ -104,12 +125,28 @@ class MainActivity : Activity() {
         root.addView(space(16))
         root.addView(label("Unused pairing codes expire after four hours. Once paired, trust remains until you disconnect or the laptop revokes this device. Phone features request their own Android permissions.",12,muted))
         setContentView(root)
+        refreshFileAccessStatus()
         if (getPreferences(0).contains("token")) reconnect()
     }
 
     @Deprecated("Deprecated Android activity result API; retained for compatibility")
     override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?) {
         super.onActivityResult(requestCode,resultCode,data)
+        if (requestCode == folderRequest) {
+            if (resultCode == RESULT_OK && data?.data != null) {
+                val uri = data.data!!
+                val flags = data.flags and (Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                try {
+                    contentResolver.takePersistableUriPermission(uri, flags)
+                    getPreferences(0).edit().putString("sharedFolderUri", uri.toString()).apply()
+                    refreshFileAccessStatus()
+                    toast("Folder access granted. You can remove it at any time.")
+                } catch (e: Exception) {
+                    toast("Could not retain folder access: " + (e.message ?: "permission unavailable"))
+                }
+            }
+            return
+        }
         if(requestCode==projectionRequest) {
             if(resultCode==RESULT_OK && data!=null) {
                 val prefs=getPreferences(0)
@@ -130,6 +167,25 @@ class MainActivity : Activity() {
                 toast("Screen capture approved. Open Screen mirror on your laptop first.")
             } else toast("Screen sharing was not started.")
         }
+    }
+
+    private fun clearSharedFolder() {
+        val prefs = getPreferences(0)
+        val value = prefs.getString("sharedFolderUri", null)
+        if (value.isNullOrBlank()) { toast("No shared folder is selected."); return }
+        try {
+            contentResolver.releasePersistableUriPermission(android.net.Uri.parse(value), Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+        } catch (_: Exception) { }
+        prefs.edit().remove("sharedFolderUri").apply()
+        refreshFileAccessStatus()
+        toast("Folder access removed.")
+    }
+
+    private fun refreshFileAccessStatus() {
+        if (!::fileAccessStatus.isInitialized) return
+        val value = getPreferences(0).getString("sharedFolderUri", null)
+        val granted = contentResolver.persistedUriPermissions.any { it.uri.toString() == value && it.isReadPermission }
+        fileAccessStatus.text = if (granted) "A folder is shared with WebPhone" else "No shared folder selected"
     }
 
     private fun pairDevice() {
