@@ -14,3 +14,13 @@
 .mirror-nav-controls button:hover:not(:disabled){border-color:#5a9caa;background:#142b35}
 .mirror-nav-controls button:disabled{opacity:.38;cursor:not-allowed}
 .mirror-control-status{display:flex;align-items:center;gap:8px;margin-top:12px;color:#9cb0c3;font-size:11px}
+
+\n.mirror-keyboard{margin-top:18px;padding:14px;border:1px solid #2c414f;border-radius:9px;background:#0a121b}
+.mirror-keyboard label{display:block;margin-bottom:9px;color:#8da5b7;font:9px 'DM Mono';letter-spacing:1.2px}
+.mirror-keyboard>div{display:flex;gap:8px}
+.mirror-keyboard input{min-width:0;flex:1;border:1px solid #314452;border-radius:7px;background:#080f17;color:#e8f0f7;padding:11px;font:11px 'DM Sans';outline:none}
+.mirror-keyboard input:focus{border-color:#65cfc9}
+.mirror-keyboard button{border:1px solid #39746f;border-radius:7px;background:#173b39;color:#b8eee3;padding:0 14px;font-size:11px}
+.mirror-keyboard button:disabled,.mirror-keyboard input:disabled{opacity:.4;cursor:not-allowed}
+.mirror-keyboard small{display:block;margin-top:8px;color:#8190a4;font-size:9px;line-height:1.5}
+@media(max-width:520px){.mirror-keyboard>div{flex-direction:column}.mirror-keyboard button{padding:10px}}
