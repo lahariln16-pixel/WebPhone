@@ -172,6 +172,12 @@ class ScreenCaptureService : Service() {
                 broadcastStatus("Enable WebPhone remote control in Android Accessibility settings")
                 return
             }
+            if (type == "text") {
+                val value = command.optString("text")
+                if (value.isEmpty() || value.length > 2000) return
+                if (!accessibility.insertText(value)) broadcastStatus("Text was not inserted. Focus a non-password text field first.")
+                return
+            }
             if (type == "nav") {
                 val action = command.optString("action")
                 if (action !in setOf("back", "home", "recents", "notifications", "quick_settings")) return
