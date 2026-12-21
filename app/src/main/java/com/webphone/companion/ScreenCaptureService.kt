@@ -38,8 +38,12 @@ class ScreenCaptureService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) { stopSharing(); stopSelf(); return START_NOT_STICKY }
         val resultCode = intent?.getIntExtra(EXTRA_RESULT_CODE, 0) ?: 0
-        val resultData = if (Build.VERSION.SDK_INT >= 33) intent?.getParcelableExtra(EXTRA_RESULT_DATA, Intent::class.java)
-            else @Suppress("DEPRECATION") intent?.getParcelableExtra(EXTRA_RESULT_DATA)
+        val resultData: Intent? = if (Build.VERSION.SDK_INT >= 33) {
+            intent?.getParcelableExtra(EXTRA_RESULT_DATA, Intent::class.java)
+        } else {
+            @Suppress("DEPRECATION")
+            intent?.getParcelableExtra(EXTRA_RESULT_DATA)
+        }
         val api = intent?.getStringExtra(EXTRA_API).orEmpty().trimEnd('/')
         val pairId = intent?.getStringExtra(EXTRA_PAIR_ID).orEmpty()
         val token = intent?.getStringExtra(EXTRA_TOKEN).orEmpty()
@@ -62,8 +66,9 @@ class ScreenCaptureService : Service() {
             capturer!!.initialize(textureHelper, this, videoSource!!.capturerObserver)
             val metrics = resources.displayMetrics
             capturer!!.startCapture(metrics.widthPixels.coerceAtMost(1920), metrics.heightPixels.coerceAtMost(1080), 15)
-            videoTrack = factory!!.createVideoTrack("webphone-screen", videoSource)
-            videoTrack!!.setEnabled(true)
+            val screenTrack = factory!!.createVideoTrack("webphone-screen", videoSource)
+            screenTrack.setEnabled(true)
+            videoTrack = screenTrack
             broadcastState(true)
             connectSignaling(api, pairId, token)
         } catch (e: Exception) {
@@ -126,7 +131,7 @@ class ScreenCaptureService : Service() {
             override fun onAddTrack(receiver: RtpReceiver, streams: Array<out MediaStream>) {}
         })
         if (peer == null) { broadcastError("Could not create WebRTC peer"); return }
-        peer?.addTrack(videoTrack, listOf("webphone-screen"))
+        peer?.addTrack(videoTrack!!, listOf("webphone-screen"))
         peer?.createOffer(object : SdpObserver {
             override fun onCreateSuccess(description: SessionDescription) {
                 peer?.setLocalDescription(object : SdpObserver {
