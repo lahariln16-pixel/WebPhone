@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type PointerEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent, type PointerEvent } from "react";
 import { Monitor, Play, Square, Wifi, MousePointer2, ArrowLeft, Home, Layers, Bell, SlidersHorizontal } from "lucide-react";
 
 type SavedDevice = { pairId: string; browserSecret: string; apiUrl: string; deviceName: string };
@@ -13,7 +13,7 @@ export default function ScreenMirror() {
   const [error, setError] = useState("");
   const [connected, setConnected] = useState(false);
   const [listening, setListening] = useState(false);
-  const [controlReady, setControlReady] = useState(false);
+  const [controlReady, setControlReady] = useState(false);\n  const [keyboardText, setKeyboardText] = useState("");
   const pendingIce = useRef<RTCIceCandidateInit[]>([]);
   const remoteReady = useRef(false);
 
@@ -118,6 +118,14 @@ export default function ScreenMirror() {
     if (control.current?.readyState === "open") control.current.send(JSON.stringify(payload));
   };
 
+  const sendKeyboardText = (event: FormEvent) => {
+    event.preventDefault();
+    const value = keyboardText;
+    if (!value.trim() || value.length > 2000 || control.current?.readyState !== "open") return;
+    sendGesture({ type: "text", text: value });
+    setKeyboardText("");
+  };
+
   const onPointerDown = (event: PointerEvent<HTMLVideoElement>) => {
     if (!controlReady) return;
     const p = point(event);
@@ -159,8 +167,16 @@ export default function ScreenMirror() {
       <button type="button" disabled={!controlReady} onClick={() => sendGesture({ type: "nav", action: "notifications" })}><Bell size={15}/> Notifications</button>
       <button type="button" disabled={!controlReady} onClick={() => sendGesture({ type: "nav", action: "quick_settings" })}><SlidersHorizontal size={15}/> Quick settings</button>
     </div>
-    <div className="mirror-control-status"><MousePointer2 size={15}/>{controlReady ? "Remote touch ready — click/tap or drag on the phone screen." : "Touch control waits for the WebRTC data channel and WebPhone Accessibility permission on Android."}</div>
+    <div className="mirror-control-status"><MousePointer2 size={15}/>{controlReady ? "Remote touch and keyboard channel ready." : "Remote controls wait for the WebRTC data channel and WebPhone Accessibility permission on Android."}</div>
+    <form className="mirror-keyboard" onSubmit={sendKeyboardText}>
+      <label htmlFor="webphone-keyboard">TYPE TO PHONE</label>
+      <div>
+        <input id="webphone-keyboard" value={keyboardText} onChange={event => setKeyboardText(event.target.value)} maxLength={2000} placeholder="Focus a text field on the phone, then type here…" disabled={!controlReady}/>
+        <button type="submit" disabled={!controlReady || !keyboardText.trim()}>Send text</button>
+      </div>
+      <small>Text is sent only when you press Send. Password fields are blocked; insertion appends or replaces the selected text.</small>
+    </form>
     {error && <div className="mirror-error">{error}</div>}
-    <div className="mirror-tip">1. Connect viewer here. 2. Start screen sharing on Android and approve the system prompt. 3. Enable WebPhone remote control in Android Accessibility settings. 4. Tap or swipe directly on the mirrored screen.</div>
+    <div className="mirror-tip">1. Connect viewer here. 2. Start screen sharing on Android and approve the system prompt. 3. Enable WebPhone remote control in Android Accessibility settings. 4. Tap, swipe, or focus a non-password text field and send text.</div>
   </section>;
 }
