@@ -20,6 +20,9 @@ import okhttp3.WebSocketListener
 import org.webrtc.*
 import java.util.concurrent.TimeUnit
 import java.nio.ByteBuffer
+import android.provider.DocumentsContract
+import android.database.Cursor
+import org.json.JSONArray
 
 class ScreenCaptureService : Service() {
     private val main = Handler(Looper.getMainLooper())
@@ -140,7 +143,7 @@ class ScreenCaptureService : Service() {
                 override fun onBufferedAmountChange(previousAmount: Long) {}
                 override fun onStateChange() { broadcastStatus("Remote control: " + channel.state().name.lowercase()) }
                 override fun onMessage(buffer: DataChannel.Buffer) {
-                    if (buffer.binary || buffer.data.remaining() > 2048) return
+                    if (buffer.binary || buffer.data.remaining() > 4096) return
                     val bytes = ByteArray(buffer.data.remaining())
                     buffer.data.get(bytes)
                     main.post { handleControlCommand(String(bytes, Charsets.UTF_8)) }
@@ -167,6 +170,10 @@ class ScreenCaptureService : Service() {
         try {
             val command = JSONObject(raw)
             val type = command.optString("type")
+            if (type == "files_list") {
+                sendSharedFolderListing(command.optString("requestId"))
+                return
+            }
             val accessibility = ControlAccessibilityService.activeInstance
             if (accessibility == null) {
                 broadcastStatus("Enable WebPhone remote control in Android Accessibility settings")
@@ -207,6 +214,59 @@ class ScreenCaptureService : Service() {
         } catch (_: Exception) {
             broadcastStatus("Invalid remote-control command ignored")
         }
+    }
+
+
+    private fun sendSharedFolderListing(requestId: String) {
+        val channel = controlChannel
+        if (channel == null || channel.state() != DataChannel.State.OPEN) return
+        try {
+            val prefs = getSharedPreferences("MainActivity", MODE_PRIVATE)
+            val rawUri = prefs.getString("sharedFolderUri", null)
+            if (rawUri.isNullOrBlank()) {
+                sendFileMessage(JSONObject().put("type", "files_error").put("requestId", requestId).put("error", "Choose a shared folder in the Android WebPhone app first."))
+                return
+            }
+            val treeUri = android.net.Uri.parse(rawUri)
+            val rootId = DocumentsContract.getTreeDocumentId(treeUri)
+            val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, rootId)
+            val projection = arrayOf(
+                DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                DocumentsContract.Document.COLUMN_MIME_TYPE,
+                DocumentsContract.Document.COLUMN_SIZE,
+                DocumentsContract.Document.COLUMN_LAST_MODIFIED
+            )
+            val entries = JSONArray()
+            contentResolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
+                var count = 0
+                while (cursor.moveToNext() && count < 80) {
+                    val id = cursor.getString(0) ?: continue
+                    val name = cursor.getString(1) ?: "Unnamed"
+                    val mime = cursor.getString(2) ?: "application/octet-stream"
+                    val size = if (cursor.isNull(3)) -1L else cursor.getLong(3)
+                    val modified = if (cursor.isNull(4)) 0L else cursor.getLong(4)
+                    entries.put(JSONObject()
+                        .put("id", id)
+                        .put("name", name.take(180))
+                        .put("mimeType", mime)
+                        .put("size", size)
+                        .put("modified", modified)
+                        .put("directory", mime == DocumentsContract.Document.MIME_TYPE_DIR))
+                    count++
+                }
+            }
+            sendFileMessage(JSONObject().put("type", "files_list").put("requestId", requestId).put("items", entries))
+        } catch (e: Exception) {
+            sendFileMessage(JSONObject().put("type", "files_error").put("requestId", requestId).put("error", e.message ?: "Could not read shared folder"))
+        }
+    }
+
+    private fun sendFileMessage(message: JSONObject) {
+        val bytes = message.toString().toByteArray(Charsets.UTF_8)
+        if (bytes.size > 48 * 1024) return
+        controlChannel?.takeIf { it.state() == DataChannel.State.OPEN }
+            ?.send(DataChannel.Buffer(ByteBuffer.wrap(bytes), false))
     }
 
     private fun handleSignal(message: JSONObject) {
