@@ -18,11 +18,11 @@ interface PairRecord {
   attempts: number;
 }
 
-const json = (data: unknown, status = 200, headers: HeadersInit = {}) =>
-  new Response(JSON.stringify(data), {
-    status,
-    headers: { "content-type": "application/json; charset=utf-8", ...headers },
-  });
+const json = (data: unknown, status = 200, headers: HeadersInit = {}) => {
+  const responseHeaders = new Headers(headers);
+  responseHeaders.set("content-type", "application/json; charset=utf-8");
+  return new Response(JSON.stringify(data), { status, headers: responseHeaders });
+};
 
 const randomHex = (bytes = 32) => {
   const value = new Uint8Array(bytes);
