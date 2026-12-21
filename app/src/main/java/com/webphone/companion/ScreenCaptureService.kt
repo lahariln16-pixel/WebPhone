@@ -5,6 +5,11 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.AppOpsManager
 import android.app.usage.UsageStatsManager
+import android.os.BatteryManager
+import android.os.Environment
+import android.os.StatFs
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Process
 import android.app.Service
 import android.content.Intent
@@ -201,6 +206,7 @@ class ScreenCaptureService : Service() {
         try {
             val command = JSONObject(raw)
             val type = command.optString("type")
+            if (type == "device_info") { sendDeviceInfo(command.optString("requestId")); return }
             if (type == "apps_list") { sendInstalledApps(command.optString("requestId")); return }
             if (type == "app_launch") { launchInstalledApp(command.optString("requestId"), command.optString("packageName")); return }
             if (type == "usage_stats") { sendUsageStats(command.optString("requestId")); return }
@@ -270,6 +276,40 @@ class ScreenCaptureService : Service() {
         }
     }
 
+
+    private fun sendDeviceInfo(requestId: String) {
+        try {
+            val battery = registerReceiver(null, android.content.IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+            val level = battery?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+            val scale = battery?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
+            val percent = if (level >= 0 && scale > 0) (level * 100 / scale).coerceIn(0, 100) else -1
+            val status = battery?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
+            val charging = status == BatteryManager.BATTERY_STATUS_CHARGING || status == BatteryManager.BATTERY_STATUS_FULL
+            val connectivity = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
+            val capabilities = connectivity.activeNetwork?.let { connectivity.getNetworkCapabilities(it) }
+            val network = when {
+                capabilities == null -> "Offline"
+                capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "Wi-Fi"
+                capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "Mobile data"
+                capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "Ethernet"
+                capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN) -> "VPN"
+                else -> "Connected"
+            }
+            val storage = StatFs(Environment.getDataDirectory().path)
+            val info = JSONObject()
+                .put("model", android.os.Build.MODEL.take(100))
+                .put("androidVersion", android.os.Build.VERSION.RELEASE.take(40))
+                .put("batteryPercent", percent)
+                .put("charging", charging)
+                .put("network", network)
+                .put("freeStorageBytes", storage.availableBytes)
+                .put("totalStorageBytes", storage.totalBytes)
+            sendFileMessage(JSONObject().put("type", "device_info_result").put("requestId", requestId).put("info", info))
+        } catch (e: Exception) {
+            sendFileMessage(JSONObject().put("type", "device_info_error").put("requestId", requestId)
+                .put("error", e.message ?: "Could not read device status"))
+        }
+    }
 
     private fun launcherApps(): List<android.content.pm.ResolveInfo> {
         val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
