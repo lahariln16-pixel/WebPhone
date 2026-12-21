@@ -6,6 +6,7 @@ type PointerStart = { x: number; y: number; at: number; pointerId: number };
 type SharedFile = { id: string; name: string; mimeType: string; size: number; modified: number; directory: boolean };
 type PhoneApp = { packageName: string; label: string };
 type AppUsage = { packageName: string; label: string; foregroundMs: number; lastUsed: number };
+type DeviceInfo = { model: string; androidVersion: string; batteryPercent: number; charging: boolean; network: string; freeStorageBytes: number; totalStorageBytes: number };
 export default function ScreenMirror() {
   const video = useRef<HTMLVideoElement>(null);
   const socket = useRef<WebSocket | null>(null);
@@ -24,6 +25,8 @@ export default function ScreenMirror() {
   const [appSearch, setAppSearch] = useState("");
   const [appsStatus, setAppsStatus] = useState("Connect to load installed apps.");
   const [usage, setUsage] = useState<AppUsage[]>([]);
+  const [deviceInfo, setDeviceInfo] = useState<DeviceInfo | null>(null);
+  const [deviceInfoStatus, setDeviceInfoStatus] = useState("Refresh to read phone status.");
   const [usageStatus, setUsageStatus] = useState("Usage Access is optional. Enable it in Android settings to view the last 24 hours.");
   const [folderStack, setFolderStack] = useState<Array<{ id: string | null; name: string }>>([{ id: null, name: "Shared folder" }]);
   const [fileStatus, setFileStatus] = useState("Connect and choose a shared folder on Android.");
@@ -82,7 +85,13 @@ export default function ScreenMirror() {
             dataEvent.channel.onmessage = (messageEvent) => {
               try {
                 const message = JSON.parse(String(messageEvent.data)) as { type: string; requestId?: string; items?: SharedFile[]; error?: string };
-                if (message.type === "apps_list_result") {
+                if (message.type === "device_info_result") {
+                  const result = message as typeof message & { info?: DeviceInfo };
+                  if (result.info) { setDeviceInfo(result.info); setDeviceInfoStatus("Updated just now"); }
+                  else setDeviceInfoStatus("Phone status was unavailable.");
+                } else if (message.type === "device_info_error") {
+                  setDeviceInfoStatus(message.error || "Could not read phone status.");
+                } else if (message.type === "apps_list_result") {
                   const result = message as typeof message & { apps?: PhoneApp[] };
                   setApps(Array.isArray(result.apps) ? result.apps : []);
                   setAppsStatus((result.apps?.length ?? 0) + " launchable apps found");
@@ -198,6 +207,12 @@ export default function ScreenMirror() {
 
   const sendGesture = (payload: Record<string, number | string>) => {
     if (control.current?.readyState === "open") control.current.send(JSON.stringify(payload));
+  };
+
+  const refreshDeviceInfo = () => {
+    if (control.current?.readyState !== "open") { setDeviceInfoStatus("Connect the phone live session first."); return; }
+    setDeviceInfoStatus("Reading phone status…");
+    sendGesture({ type: "device_info", requestId: crypto.randomUUID() });
   };
 
   const refreshApps = () => {
@@ -361,6 +376,16 @@ export default function ScreenMirror() {
       <small>Text is sent only when you press Send. Password fields are blocked; insertion appends or replaces the selected text.</small>
     </form>
     {error && <div className="mirror-error">{error}</div>}
+    <section className="phone-device-info">
+      <div className="phone-device-info-heading"><div><label>DEVICE HEALTH</label><p>{deviceInfoStatus}</p></div><button type="button" onClick={refreshDeviceInfo} disabled={!controlReady}>Refresh status</button></div>
+      {deviceInfo ? <div className="phone-device-info-grid">
+        <article><small>BATTERY</small><b>{deviceInfo.batteryPercent}%</b><span>{deviceInfo.charging ? "Charging" : "Not charging"}</span></article>
+        <article><small>NETWORK</small><b>{deviceInfo.network}</b><span>Current connection</span></article>
+        <article><small>FREE STORAGE</small><b>{formatSize(deviceInfo.freeStorageBytes)}</b><span>of {formatSize(deviceInfo.totalStorageBytes)}</span></article>
+        <article><small>DEVICE</small><b>{deviceInfo.model}</b><span>Android {deviceInfo.androidVersion}</span></article>
+      </div> : <div className="phone-app-empty">Phone details appear here when you request a refresh.</div>}
+      <small className="phone-files-note">Read-only device status. Details are requested only when you press Refresh status and are not stored by WebPhone.</small>
+    </section>
     <section className="phone-apps">
       <div className="phone-apps-heading">
         <div><label>INSTALLED APPS</label><p>{appsStatus}</p></div>
