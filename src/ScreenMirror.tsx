@@ -18,6 +18,8 @@ export default function ScreenMirror() {
   const [keyboardText, setKeyboardText] = useState("");
   const [files, setFiles] = useState<SharedFile[]>([]);
   const [fileStatus, setFileStatus] = useState("Connect and choose a shared folder on Android.");
+  const [transferStatus, setTransferStatus] = useState("");
+  const downloadRef = useRef<{ id: string; name: string; mimeType: string; size: number; parts: Uint8Array[]; received: number } | null>(null);
   const pendingIce = useRef<RTCIceCandidateInit[]>([]);
   const remoteReady = useRef(false);
 
@@ -74,6 +76,34 @@ export default function ScreenMirror() {
                   setFileStatus(String(message.items?.length ?? 0) + " items in the shared folder");
                 } else if (message.type === "files_error") {
                   setFileStatus(message.error || "Could not read the shared folder.");
+                } else if (message.type === "file_download_start") {
+                  const start = message as typeof message & { name: string; mimeType: string; size: number };
+                  if (start.size < 0 || start.size > 8 * 1024 * 1024) throw new Error("File exceeds the 8 MB transfer limit.");
+                  downloadRef.current = { id: start.requestId || "", name: start.name, mimeType: start.mimeType, size: start.size, parts: [], received: 0 };
+                  setTransferStatus("Downloading " + start.name + "…");
+                } else if (message.type === "file_download_chunk") {
+                  const part = downloadRef.current;
+                  const data = (message as { data?: string }).data;
+                  if (part && part.id === message.requestId && data) {
+                    const raw = atob(data);
+                    const bytes = Uint8Array.from(raw, char => char.charCodeAt(0));
+                    part.parts.push(bytes); part.received += bytes.length;
+                    setTransferStatus("Downloading " + part.name + " · " + Math.min(100, Math.round(part.received / Math.max(1, part.size) * 100)) + "%");
+                  }
+                } else if (message.type === "file_download_end") {
+                  const part = downloadRef.current;
+                  if (part && part.id === message.requestId && part.received === part.size) {
+                    const blob = new Blob(part.parts, { type: part.mimeType || "application/octet-stream" });
+                    const url = URL.createObjectURL(blob);
+                    const anchor = document.createElement("a"); anchor.href = url; anchor.download = part.name; anchor.click();
+                    setTimeout(() => URL.revokeObjectURL(url), 30000);
+                    setTransferStatus("Downloaded " + part.name);
+                  } else setTransferStatus("Download incomplete. Please retry.");
+                  downloadRef.current = null;
+                  refreshFiles();
+                } else if (message.type === "file_transfer_error") {
+                  setTransferStatus(message.error || "File transfer failed.");
+                  downloadRef.current = null;
                 }
               } catch { setFileStatus("Received an unreadable file response."); }
             };
@@ -138,6 +168,15 @@ export default function ScreenMirror() {
     setFiles([]);
     setFileStatus("Reading shared folder…");
     sendGesture({ type: "files_list", requestId: crypto.randomUUID() });
+  };
+
+  const downloadFile = (file: SharedFile) => {
+    if (!controlReady || file.directory) return;
+    if (file.size > 8 * 1024 * 1024) { setTransferStatus("Files are limited to 8 MB per transfer."); return; }
+    const requestId = crypto.randomUUID();
+    downloadRef.current = { id: requestId, name: file.name, mimeType: file.mimeType, size: file.size, parts: [], received: 0 };
+    setTransferStatus("Requesting " + file.name + "…");
+    sendGesture({ type: "file_download", requestId, id: file.id, name: file.name, mimeType: file.mimeType });
   };
 
   const formatSize = (size: number) => {
@@ -216,8 +255,10 @@ export default function ScreenMirror() {
           <span className="phone-file-icon">{file.directory ? "▰" : "▤"}</span>
           <span className="phone-file-name"><b>{file.name}</b><small>{file.directory ? "Folder" : file.mimeType}</small></span>
           <span className="phone-file-size">{file.directory ? "—" : formatSize(file.size)}</span>
+          {!file.directory && <button type="button" className="phone-file-download" disabled={!controlReady || file.size > 8 * 1024 * 1024} onClick={() => downloadFile(file)}>Download</button>}
         </div>)}</div>}
-      <small className="phone-files-note">This first file-browser milestone lists the contents of the one folder you explicitly shared on Android. File opening and transfers are being added next.</small>
+      {transferStatus && <p className="phone-transfer-status" role="status">{transferStatus}</p>}
+      <small className="phone-files-note">Downloads are limited to 8 MB per file and only use the folder you explicitly shared on Android.</small>
     </section>
     <div className="mirror-tip">1. Connect viewer here. 2. Start screen sharing on Android and approve the system prompt. 3. Enable WebPhone remote control in Android Accessibility settings. 4. Tap, swipe, or focus a non-password text field and send text.</div>
   </section>;
