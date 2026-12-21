@@ -1,6 +1,6 @@
 # WebPhone secure pairing protocol
 
-The first backend milestone is a short-lived, user-confirmed pairing handshake. It does not yet enable remote-control operations.
+The backend provides a one-time, user-confirmed pairing handshake. The five-minute expiry applies only before approval; an approved pairing remains trusted until the browser explicitly revokes it. It does not yet enable remote-control operations.
 
 ## Flow
 
@@ -18,6 +18,7 @@ All endpoints accept JSON and return JSON.
 - `POST /api/pair/claim` — body: `{ pairId, code, deviceName }`; returns `claimSecret`.
 - `POST /api/pair/status` — body: `{ pairId, browserSecret }`; returns the state and claimed device name.
 - `POST /api/pair/approve` — body: `{ pairId, browserSecret }`; approves a claimed device.
+- `POST /api/pair/revoke` — body: `{ pairId, browserSecret }`; revokes an approved pairing.
 - `POST /api/pair/complete` — body: `{ pairId, claimSecret }`; returns the device credential after approval.
 
 ## Security properties in this milestone
@@ -26,6 +27,8 @@ All endpoints accept JSON and return JSON.
 - Five invalid code attempts exhaust a session.
 - Browser and Android claim secrets are separate and are never included in the QR payload.
 - The browser must explicitly approve the claimed device before it receives a device credential.
+- After approval, the pairing remains valid beyond the initial five-minute code expiry, so the browser can recognise the same paired device on later visits.
+- `POST /api/pair/revoke` with `{ pairId, browserSecret }` revokes the pairing and clears the stored device credential. A new pairing is then required.
 - The Worker rejects browser origins not listed in `ALLOWED_ORIGINS`.
 - No Android permissions, SMS, calls, screen capture, or remote-control actions are requested or enabled by this handshake.
 

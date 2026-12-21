@@ -5,7 +5,7 @@ interface Env {
   ALLOWED_ORIGINS?: string;
 }
 
-type PairState = "waiting" | "claimed" | "approved";
+type PairState = "waiting" | "claimed" | "approved" | "revoked";
 
 interface PairRecord {
   [key: string]: string | number | null;
@@ -127,7 +127,7 @@ export class PairingSession extends DurableObject<Env> {
   status(browserHash: string): { state: PairState; deviceName: string | null; expiresAt: number } | { error: string } {
     const row = this.ctx.storage.sql.exec<PairRecord>("SELECT * FROM pairing WHERE id = 1").toArray()[0];
     if (!row || !safeEqual(row.browser_hash, browserHash)) return { error: "unauthorized" };
-    if (Date.now() > row.expires_at) return { error: "pairing_expired" };
+    if (row.state !== "approved" && Date.now() > row.expires_at) return { error: "pairing_expired" };
     return { state: row.state, deviceName: row.device_name, expiresAt: row.expires_at };
   }
 
@@ -143,11 +143,21 @@ export class PairingSession extends DurableObject<Env> {
     return { ok: true };
   }
 
+  revoke(browserHash: string): { ok: true } | { error: string } {
+    const row = this.ctx.storage.sql.exec<PairRecord>("SELECT * FROM pairing WHERE id = 1").toArray()[0];
+    if (!row || !safeEqual(row.browser_hash, browserHash)) return { error: "unauthorized" };
+    this.ctx.storage.sql.exec("UPDATE pairing SET state = 'revoked', device_token = NULL, claim_hash = NULL WHERE id = 1");
+    return { ok: true };
+  }
+
   async complete(claimSecret: string): Promise<{ deviceToken: string } | { error: string }> {
     const row = this.ctx.storage.sql.exec<PairRecord>("SELECT * FROM pairing WHERE id = 1").toArray()[0];
     if (!row || !row.claim_hash || !safeEqual(row.claim_hash, await sha256(claimSecret))) return { error: "unauthorized" };
-    if (Date.now() > row.expires_at) return { error: "pairing_expired" };
-    if (row.state !== "approved" || !row.device_token) return { error: "approval_pending" };
+    if (row.state === "revoked") return { error: "device_revoked" };
+    if (row.state !== "approved" || !row.device_token) {
+      if (Date.now() > row.expires_at) return { error: "pairing_expired" };
+      return { error: "approval_pending" };
+    }
     return { deviceToken: row.device_token };
   }
 }
@@ -191,6 +201,13 @@ export default {
         const browserSecret = requiredString(body, "browserSecret", 128);
         if (!browserSecret) return json({ error: "missing_browser_secret" }, 400, headers);
         const result = session.status(await sha256(browserSecret));
+        return "error" in result ? json({ error: result.error }, 401, headers) : json(result, 200, headers);
+      }
+
+      if (url.pathname === "/api/pair/revoke") {
+        const browserSecret = requiredString(body, "browserSecret", 128);
+        if (!browserSecret) return json({ error: "missing_browser_secret" }, 400, headers);
+        const result = session.revoke(await sha256(browserSecret));
         return "error" in result ? json({ error: result.error }, 401, headers) : json(result, 200, headers);
       }
 
