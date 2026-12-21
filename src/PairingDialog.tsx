@@ -15,7 +15,7 @@ const explainError = (value: unknown) => {
     invalid_code: "The code was not accepted. Check it and try again.",
     origin_not_allowed: "This dashboard origin is not allowed by the Worker. Update ALLOWED_ORIGINS in Cloudflare.",
   };
-  return messages[code] ?? (code ? code.replaceAll("_", " ") : "Could not reach the pairing service. Check the Worker URL and deployment.");
+  return messages[code] ?? (code ? code.replace(/_/g, " ") : "Could not reach the pairing service. Check the Worker URL and deployment.");
 };
 
 export default function PairingDialog({ onClose, onPaired }: Props) {
