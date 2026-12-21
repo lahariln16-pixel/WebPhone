@@ -85,3 +85,17 @@
 .phone-usage-row{display:flex;justify-content:space-between;gap:12px;padding:9px 4px;border-top:1px solid var(--line);font-size:10px;color:#b9c7d5}
 .phone-usage-row b{font:10px 'DM Mono';color:#9be7df}
 @media(max-width:520px){.phone-apps-heading,.phone-usage-heading{align-items:flex-start;flex-direction:column}.phone-apps-heading button,.phone-usage-heading button{width:100%}}
+
+
+.phone-device-info{margin-top:18px;padding:18px;border:1px solid var(--line,rgba(120,160,190,.18));border-radius:16px;background:rgba(12,22,36,.55)}
+.phone-device-info-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px}
+.phone-device-info-heading label{font-size:11px;letter-spacing:.14em;font-weight:800;color:var(--cyan,#55ddeb)}
+.phone-device-info-heading p{margin:5px 0 0;color:var(--muted,#9aabba);font-size:12px}
+.phone-device-info-heading button{border:1px solid rgba(85,221,235,.3);border-radius:9px;padding:8px 12px;background:rgba(85,221,235,.08);color:inherit;cursor:pointer}
+.phone-device-info-heading button:disabled{opacity:.45;cursor:not-allowed}
+.phone-device-info-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.phone-device-info-grid article{min-width:0;padding:13px;border-radius:11px;background:rgba(120,160,190,.07);display:flex;flex-direction:column;gap:5px}
+.phone-device-info-grid small{font-size:10px;letter-spacing:.1em;color:var(--muted,#9aabba)}
+.phone-device-info-grid b{font-size:17px;overflow-wrap:anywhere;color:var(--text,#eef6ff)}
+.phone-device-info-grid span{font-size:11px;color:var(--muted,#9aabba);overflow-wrap:anywhere}
+@media(max-width:760px){.phone-device-info-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.phone-device-info-heading{align-items:flex-start}}
