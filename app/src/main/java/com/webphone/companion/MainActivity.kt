@@ -2,6 +2,7 @@ package com.webphone.companion
 
 import android.app.Activity
 import android.content.Context
+import android.content.Intent
 import android.provider.Settings
 import android.media.projection.MediaProjectionManager
 import android.graphics.Color
