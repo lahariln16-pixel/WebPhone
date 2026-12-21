@@ -101,6 +101,11 @@ class MainActivity : Activity() {
             setOnClickListener { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
         }
         card.addView(notifications,LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT))
+        val usageAccess = Button(this).apply {
+            text = "CONFIGURE APP USAGE ACCESS"; isAllCaps = false
+            setOnClickListener { startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) }
+        }
+        card.addView(usageAccess,LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT))
         card.addView(space(16))
         card.addView(label("FILE ACCESS",12,cyan,true))
         fileAccessStatus = label("No shared folder selected",13,muted)

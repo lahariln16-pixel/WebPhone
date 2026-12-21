@@ -3,6 +3,9 @@ package com.webphone.companion
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.AppOpsManager
+import android.app.usage.UsageStatsManager
+import android.os.Process
 import android.app.Service
 import android.content.Intent
 import android.content.BroadcastReceiver
@@ -198,6 +201,9 @@ class ScreenCaptureService : Service() {
         try {
             val command = JSONObject(raw)
             val type = command.optString("type")
+            if (type == "apps_list") { sendInstalledApps(command.optString("requestId")); return }
+            if (type == "app_launch") { launchInstalledApp(command.optString("requestId"), command.optString("packageName")); return }
+            if (type == "usage_stats") { sendUsageStats(command.optString("requestId")); return }
             if (type == "files_list") {
                 sendSharedFolderListing(command.optString("requestId"), command.optString("documentId"))
                 return
@@ -264,6 +270,77 @@ class ScreenCaptureService : Service() {
         }
     }
 
+
+    private fun launcherApps(): List<android.content.pm.ResolveInfo> {
+        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        return packageManager.queryIntentActivities(intent, 0)
+    }
+
+    private fun sendInstalledApps(requestId: String) {
+        try {
+            val apps = JSONArray()
+            launcherApps().distinctBy { it.activityInfo.packageName }.take(250).forEach { info ->
+                val packageName = info.activityInfo.packageName
+                val label = info.loadLabel(packageManager)?.toString()?.take(100) ?: packageName
+                apps.put(JSONObject().put("packageName", packageName).put("label", label))
+            }
+            sendFileMessage(JSONObject().put("type", "apps_list_result").put("requestId", requestId).put("apps", apps))
+        } catch (e: Exception) {
+            sendFileMessage(JSONObject().put("type", "apps_error").put("requestId", requestId).put("error", e.message ?: "Could not list installed apps"))
+        }
+    }
+
+    private fun launchInstalledApp(requestId: String, packageName: String) {
+        try {
+            if (packageName.isBlank() || packageName.length > 255 ||
+                launcherApps().none { it.activityInfo.packageName == packageName }) {
+                throw SecurityException("That app is not available as a launchable app.")
+            }
+            val launch = packageManager.getLaunchIntentForPackage(packageName)
+                ?: throw IllegalStateException("This app does not expose a launchable activity.")
+            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            startActivity(launch)
+            sendFileMessage(JSONObject().put("type", "app_launch_result").put("requestId", requestId)
+                .put("packageName", packageName).put("success", true))
+        } catch (e: Exception) {
+            sendFileMessage(JSONObject().put("type", "app_launch_result").put("requestId", requestId)
+                .put("packageName", packageName).put("success", false)
+                .put("error", e.message ?: "Could not launch app"))
+        }
+    }
+
+    private fun hasUsageAccess(): Boolean {
+        val appOps = getSystemService(APP_OPS_SERVICE) as AppOpsManager
+        return appOps.checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), packageName) == AppOpsManager.MODE_ALLOWED
+    }
+
+    private fun sendUsageStats(requestId: String) {
+        if (!hasUsageAccess()) {
+            sendFileMessage(JSONObject().put("type", "usage_stats_error").put("requestId", requestId)
+                .put("error", "Enable Usage Access for WebPhone in Android Settings, then try again."))
+            return
+        }
+        try {
+            val end = System.currentTimeMillis()
+            val start = end - 24L * 60L * 60L * 1000L
+            val manager = getSystemService(USAGE_STATS_SERVICE) as UsageStatsManager
+            val usage = manager.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, start, end)
+                .filter { it.totalTimeInForeground > 0L }
+                .sortedByDescending { it.totalTimeInForeground }
+                .take(10)
+            val rows = JSONArray()
+            usage.forEach { item ->
+                val label = try { packageManager.getApplicationLabel(packageManager.getApplicationInfo(item.packageName, 0)).toString() }
+                    catch (_: Exception) { item.packageName }
+                rows.put(JSONObject().put("packageName", item.packageName).put("label", label.take(100))
+                    .put("foregroundMs", item.totalTimeInForeground).put("lastUsed", item.lastTimeUsed))
+            }
+            sendFileMessage(JSONObject().put("type", "usage_stats_result").put("requestId", requestId).put("items", rows))
+        } catch (e: Exception) {
+            sendFileMessage(JSONObject().put("type", "usage_stats_error").put("requestId", requestId)
+                .put("error", e.message ?: "Could not read app usage"))
+        }
+    }
 
     private fun sendSharedFolderListing(requestId: String, requestedDocumentId: String = "") {
         val channel = controlChannel
