@@ -16,6 +16,7 @@ export default function ScreenMirror() {
   const [listening, setListening] = useState(false);
   const [controlReady, setControlReady] = useState(false);
   const [keyboardText, setKeyboardText] = useState("");
+  const [notifications, setNotifications] = useState<Array<{id:string;app:string;title:string;text:string;postedAt:number}>>([]);
   const [files, setFiles] = useState<SharedFile[]>([]);
   const [folderStack, setFolderStack] = useState<Array<{ id: string | null; name: string }>>([{ id: null, name: "Shared folder" }]);
   const [fileStatus, setFileStatus] = useState("Connect and choose a shared folder on Android.");
@@ -74,7 +75,10 @@ export default function ScreenMirror() {
             dataEvent.channel.onmessage = (messageEvent) => {
               try {
                 const message = JSON.parse(String(messageEvent.data)) as { type: string; requestId?: string; items?: SharedFile[]; error?: string };
-                if (message.type === "files_list") {
+                if (message.type === "phone_notification") {
+                  const notice = message as {app?:string;title?:string;text?:string;postedAt?:number};
+                  setNotifications(current => [{id:crypto.randomUUID(),app:notice.app || "Android",title:notice.title || "Notification",text:notice.text || "",postedAt:notice.postedAt || Date.now()},...current].slice(0,30));
+                } else if (message.type === "files_list") {
                   setFiles(Array.isArray(message.items) ? message.items : []);
                   setFileStatus(String(message.items?.length ?? 0) + " items in the shared folder");
                 } else if (message.type === "files_error") {
@@ -312,6 +316,11 @@ export default function ScreenMirror() {
       <small>Text is sent only when you press Send. Password fields are blocked; insertion appends or replaces the selected text.</small>
     </form>
     {error && <div className="mirror-error">{error}</div>}
+    <section className="phone-notifications">
+      <div className="phone-notifications-heading"><div><label>PHONE NOTIFICATIONS</label><p>{notifications.length ? "Live notifications · newest first" : "Enable notification access in the Android companion app, then keep screen sharing active."}</p></div><button type="button" onClick={() => setNotifications([])} disabled={!notifications.length}>Clear</button></div>
+      {notifications.length ? <div className="phone-notification-list">{notifications.map(item => <article className="phone-notification" key={item.id}><div><b>{item.title}</b><small>{item.app} · {new Date(item.postedAt).toLocaleTimeString()}</small></div><p>{item.text}</p></article>)}</div> : <div className="phone-notifications-empty">No notifications received in this session.</div>}
+      <small className="phone-files-note">Notification access is optional and must be enabled in Android Settings. Notification text is relayed only during the active screen-sharing session and is not stored by WebPhone.</small>
+    </section>
     <section className="phone-files">
       <div className="phone-files-heading">
         <div><label>PHONE STORAGE</label><p>{fileStatus}</p></div>
