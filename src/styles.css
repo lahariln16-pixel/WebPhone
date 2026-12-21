@@ -101,3 +101,14 @@
 .phone-device-card span{margin-top:4px;font-size:10px;color:#8fa4b4}
 .phone-device-wide{grid-column:1/-1}
 @media(max-width:520px){.phone-device-heading{align-items:flex-start;flex-direction:column}.phone-device-heading button{width:100%}}
+
+
+.mirror-clipboard{display:grid;gap:8px;margin-top:12px;padding:13px;border:1px solid #2b414f;border-radius:8px;background:#0a121b}
+.mirror-clipboard>label{font:9px 'DM Mono';letter-spacing:1px;color:#8da5b7}
+.mirror-clipboard textarea{width:100%;min-height:72px;resize:vertical;border:1px solid #304655;border-radius:6px;background:#101d28;color:#dceaf2;padding:10px;font:12px inherit;outline:none}
+.mirror-clipboard textarea:focus{border-color:#5ab7aa}
+.mirror-clipboard-footer{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.mirror-clipboard-footer small,.mirror-clipboard>small{font-size:9px;color:#8fa4b4}
+.mirror-clipboard-footer button{border:1px solid #39746f;border-radius:7px;background:#173b39;color:#b8eee3;padding:8px 12px;font-size:10px}
+.mirror-clipboard-footer button:disabled{opacity:.4;cursor:not-allowed}
+@media(max-width:520px){.mirror-clipboard-footer{align-items:stretch;flex-direction:column}.mirror-clipboard-footer button{width:100%}}

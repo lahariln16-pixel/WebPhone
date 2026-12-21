@@ -8,6 +8,8 @@ import android.app.usage.UsageStatsManager
 import android.os.Process
 import android.os.BatteryManager
 import android.os.StatFs
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.app.Service
 import android.content.Intent
 import android.content.BroadcastReceiver
@@ -204,6 +206,7 @@ class ScreenCaptureService : Service() {
             val command = JSONObject(raw)
             val type = command.optString("type")
             if (type == "device_status") { sendDeviceStatus(command.optString("requestId")); return }
+            if (type == "clipboard_set") { setPhoneClipboard(command.optString("requestId"), command.optString("text")); return }
             if (type == "apps_list") { sendInstalledApps(command.optString("requestId")); return }
             if (type == "app_launch") { launchInstalledApp(command.optString("requestId"), command.optString("packageName")); return }
             if (type == "usage_stats") { sendUsageStats(command.optString("requestId")); return }
@@ -273,6 +276,23 @@ class ScreenCaptureService : Service() {
         }
     }
 
+
+    private fun setPhoneClipboard(requestId: String, text: String) {
+        if (text.isEmpty() || text.length > 3000) {
+            sendFileMessage(JSONObject().put("type", "clipboard_error").put("requestId", requestId)
+                .put("error", "Clipboard text must contain between 1 and 3000 characters."))
+            return
+        }
+        try {
+            val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+            clipboard.setPrimaryClip(ClipData.newPlainText("WebPhone", text))
+            sendFileMessage(JSONObject().put("type", "clipboard_result").put("requestId", requestId)
+                .put("success", true).put("characters", text.length))
+        } catch (e: Exception) {
+            sendFileMessage(JSONObject().put("type", "clipboard_error").put("requestId", requestId)
+                .put("error", e.message ?: "Could not update the phone clipboard."))
+        }
+    }
 
     private fun sendDeviceStatus(requestId: String) {
         try {

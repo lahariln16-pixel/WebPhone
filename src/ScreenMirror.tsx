@@ -19,6 +19,8 @@ export default function ScreenMirror() {
   const [listening, setListening] = useState(false);
   const [controlReady, setControlReady] = useState(false);
   const [keyboardText, setKeyboardText] = useState("");
+  const [clipboardText, setClipboardText] = useState("");
+  const [clipboardStatus, setClipboardStatus] = useState("Send text to the phone clipboard on demand.");
   const [notifications, setNotifications] = useState<Array<{id:string;app:string;title:string;text:string;postedAt:number}>>([]);
   const [files, setFiles] = useState<SharedFile[]>([]);
   const [apps, setApps] = useState<PhoneApp[]>([]);
@@ -85,7 +87,12 @@ export default function ScreenMirror() {
             dataEvent.channel.onmessage = (messageEvent) => {
               try {
                 const message = JSON.parse(String(messageEvent.data)) as { type: string; requestId?: string; items?: SharedFile[]; error?: string };
-                if (message.type === "device_status_result") {
+                if (message.type === "clipboard_result") {
+                  const result = message as typeof message & { characters?: number };
+                  setClipboardStatus("Copied " + (result.characters ?? 0) + " characters to the phone clipboard.");
+                } else if (message.type === "clipboard_error") {
+                  setClipboardStatus(message.error || "Could not update the phone clipboard.");
+                } else if (message.type === "device_status_result") {
                   const result = message as typeof message & DeviceStatus;
                   setDeviceStatus(result);
                   setDeviceStatusText("Device status updated just now.");
@@ -322,6 +329,13 @@ export default function ScreenMirror() {
     return (size / (1024 * 1024)).toFixed(1) + " MB";
   };
 
+  const sendToPhoneClipboard = (event: FormEvent) => {
+    event.preventDefault();
+    if (!clipboardText || clipboardText.length > 3000 || control.current?.readyState !== "open") return;
+    setClipboardStatus("Sending clipboard text…");
+    sendGesture({ type: "clipboard_set", requestId: crypto.randomUUID(), text: clipboardText });
+  };
+
   const sendKeyboardText = (event: FormEvent) => {
     event.preventDefault();
     const value = keyboardText;
@@ -379,6 +393,12 @@ export default function ScreenMirror() {
         <button type="submit" disabled={!controlReady || !keyboardText.trim()}>Send text</button>
       </div>
       <small>Text is sent only when you press Send. Password fields are blocked; insertion appends or replaces the selected text.</small>
+    </form>
+    <form className="mirror-clipboard" onSubmit={sendToPhoneClipboard}>
+      <label htmlFor="webphone-clipboard">SEND TO PHONE CLIPBOARD</label>
+      <textarea id="webphone-clipboard" value={clipboardText} onChange={event => setClipboardText(event.target.value)} maxLength={3000} rows={3} placeholder="Paste or type text to copy onto your phone…" disabled={!controlReady}/>
+      <div className="mirror-clipboard-footer"><small>{clipboardStatus} · {clipboardText.length}/3000</small><button type="submit" disabled={!controlReady || !clipboardText}>Copy to phone</button></div>
+      <small>Only the text you submit is sent. WebPhone does not read the phone clipboard or sync it in the background.</small>
     </form>
     {error && <div className="mirror-error">{error}</div>}
     <section className="phone-device-status">
