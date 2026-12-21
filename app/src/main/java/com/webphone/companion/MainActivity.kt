@@ -1,6 +1,10 @@
 package com.webphone.companion
 
 import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.provider.Settings
+import android.media.projection.MediaProjectionManager
 import android.graphics.Color
 import android.os.Bundle
 import android.security.keystore.KeyGenParameterSpec
@@ -31,6 +35,7 @@ class MainActivity : Activity() {
     private lateinit var code: EditText
     private lateinit var device: EditText
     private lateinit var status: TextView
+    private val projectionRequest = 4102
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -76,6 +81,19 @@ class MainActivity : Activity() {
             setOnClickListener { pairDevice() }
         }
         card.addView(pair,LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT))
+        val screen = Button(this).apply {
+            text="START SCREEN SHARING"; isAllCaps=false
+            setOnClickListener {
+                val manager=getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+                startActivityForResult(manager.createScreenCaptureIntent(),projectionRequest)
+            }
+        }
+        card.addView(screen,LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT))
+        val remote = Button(this).apply {
+            text="CONFIGURE REMOTE CONTROL"; isAllCaps=false
+            setOnClickListener { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+        }
+        card.addView(remote,LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT))
         root.addView(card,LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT))
         root.addView(space(18))
         val reconnect=Button(this).apply {
@@ -87,6 +105,20 @@ class MainActivity : Activity() {
         root.addView(label("Unused pairing codes expire after four hours. Once paired, trust remains until you disconnect or the laptop revokes this device. Phone features request their own Android permissions.",12,muted))
         setContentView(root)
         if (getPreferences(0).contains("token")) reconnect()
+    }
+
+    @Deprecated("Deprecated Android activity result API; retained for compatibility")
+    override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?) {
+        super.onActivityResult(requestCode,resultCode,data)
+        if(requestCode==projectionRequest) {
+            if(resultCode==RESULT_OK && data!=null) {
+                val intent=Intent(this,ScreenCaptureService::class.java)
+                    .putExtra(ScreenCaptureService.EXTRA_RESULT_CODE,resultCode)
+                    .putExtra(ScreenCaptureService.EXTRA_RESULT_DATA,data)
+                if(android.os.Build.VERSION.SDK_INT>=26) startForegroundService(intent) else startService(intent)
+                toast("Screen capture started with your permission.")
+            } else toast("Screen sharing was not started.")
+        }
     }
 
     private fun pairDevice() {
