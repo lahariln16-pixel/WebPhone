@@ -1,0 +1,27 @@
+name: Pairing Worker CI
+
+on:
+  pull_request:
+    paths:
+      - "backend/worker/**"
+      - ".github/workflows/pairing-worker.yml"
+  push:
+    branches: [main]
+    paths:
+      - "backend/worker/**"
+
+jobs:
+  typecheck:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend/worker
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: backend/worker/package-lock.json
+      - run: npm install
+      - run: npm run check
