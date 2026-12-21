@@ -1,9 +1,9 @@
 import { useState } from "react";
 import {
-  Activity, AppWindow, Battery, Bell, Bluetooth, Camera, Check, ChevronRight,
-  CircleHelp, Cloud, Command, Copy, File, Files, Folder, HardDrive, Home,
-  LayoutDashboard, Link2, LockKeyhole, Menu, MessageSquare, Monitor, MoreHorizontal,
-  Phone, Plus, Power, Radio, RefreshCw, Search, Send, Settings, ShieldCheck,
+  AppWindow, Battery, Bell, Camera, Check, ChevronRight, CircleHelp, Command,
+  File, Files, Folder, Home, LayoutDashboard, Link2, LockKeyhole, Menu,
+  MessageSquare, Monitor, MoreHorizontal, Plus, Radio, RefreshCw, Settings,
+  ShieldCheck,
   Smartphone, Wifi, X, Zap,
 } from "lucide-react";
 
