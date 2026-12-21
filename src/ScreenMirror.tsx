@@ -6,6 +6,7 @@ type PointerStart = { x: number; y: number; at: number; pointerId: number };
 type SharedFile = { id: string; name: string; mimeType: string; size: number; modified: number; directory: boolean };
 type PhoneApp = { packageName: string; label: string };
 type AppUsage = { packageName: string; label: string; foregroundMs: number; lastUsed: number };
+type DeviceStatus = { manufacturer: string; model: string; androidVersion: string; batteryPercent: number; batteryStatus: string; batteryHealth: string; temperatureC: number | null; voltageMv: number | null; storageFreeBytes: number; storageTotalBytes: number };
 export default function ScreenMirror() {
   const video = useRef<HTMLVideoElement>(null);
   const socket = useRef<WebSocket | null>(null);
@@ -25,6 +26,8 @@ export default function ScreenMirror() {
   const [appsStatus, setAppsStatus] = useState("Connect to load installed apps.");
   const [usage, setUsage] = useState<AppUsage[]>([]);
   const [usageStatus, setUsageStatus] = useState("Usage Access is optional. Enable it in Android settings to view the last 24 hours.");
+  const [deviceStatus, setDeviceStatus] = useState<DeviceStatus | null>(null);
+  const [deviceStatusText, setDeviceStatusText] = useState("Connect and refresh to read device diagnostics.");
   const [folderStack, setFolderStack] = useState<Array<{ id: string | null; name: string }>>([{ id: null, name: "Shared folder" }]);
   const [fileStatus, setFileStatus] = useState("Connect and choose a shared folder on Android.");
   const [transferStatus, setTransferStatus] = useState("");
@@ -82,7 +85,13 @@ export default function ScreenMirror() {
             dataEvent.channel.onmessage = (messageEvent) => {
               try {
                 const message = JSON.parse(String(messageEvent.data)) as { type: string; requestId?: string; items?: SharedFile[]; error?: string };
-                if (message.type === "apps_list_result") {
+                if (message.type === "device_status_result") {
+                  const result = message as typeof message & DeviceStatus;
+                  setDeviceStatus(result);
+                  setDeviceStatusText("Device status updated just now.");
+                } else if (message.type === "device_status_error") {
+                  setDeviceStatusText(message.error || "Could not read device status.");
+                } else if (message.type === "apps_list_result") {
                   const result = message as typeof message & { apps?: PhoneApp[] };
                   setApps(Array.isArray(result.apps) ? result.apps : []);
                   setAppsStatus((result.apps?.length ?? 0) + " launchable apps found");
@@ -198,6 +207,17 @@ export default function ScreenMirror() {
 
   const sendGesture = (payload: Record<string, number | string>) => {
     if (control.current?.readyState === "open") control.current.send(JSON.stringify(payload));
+  };
+
+  const refreshDeviceStatus = () => {
+    if (control.current?.readyState !== "open") { setDeviceStatusText("Connect the phone live session first."); return; }
+    setDeviceStatusText("Reading device status…");
+    sendGesture({ type: "device_status", requestId: crypto.randomUUID() });
+  };
+  const formatStorage = (bytes: number) => {
+    if (!Number.isFinite(bytes) || bytes < 0) return "Unknown";
+    const gb = bytes / (1024 * 1024 * 1024);
+    return gb >= 1 ? gb.toFixed(1) + " GB" : (bytes / (1024 * 1024)).toFixed(0) + " MB";
   };
 
   const refreshApps = () => {
@@ -361,6 +381,17 @@ export default function ScreenMirror() {
       <small>Text is sent only when you press Send. Password fields are blocked; insertion appends or replaces the selected text.</small>
     </form>
     {error && <div className="mirror-error">{error}</div>}
+    <section className="phone-device-status">
+      <div className="phone-device-heading"><div><label>DEVICE HEALTH</label><p>{deviceStatusText}</p></div><button type="button" onClick={refreshDeviceStatus} disabled={!controlReady}>Refresh status</button></div>
+      {deviceStatus ? <div className="phone-device-grid">
+        <div className="phone-device-card phone-device-wide"><small>DEVICE</small><b>{deviceStatus.manufacturer} {deviceStatus.model}</b><span>Android {deviceStatus.androidVersion}</span></div>
+        <div className="phone-device-card"><small>BATTERY</small><b>{deviceStatus.batteryPercent >= 0 ? deviceStatus.batteryPercent + "%" : "Unknown"}</b><span>{deviceStatus.batteryStatus}</span></div>
+        <div className="phone-device-card"><small>BATTERY HEALTH</small><b>{deviceStatus.batteryHealth}</b><span>{deviceStatus.temperatureC == null ? "Temperature unavailable" : deviceStatus.temperatureC.toFixed(1) + "°C"}</span></div>
+        <div className="phone-device-card"><small>APP STORAGE FREE</small><b>{formatStorage(deviceStatus.storageFreeBytes)}</b><span>of {formatStorage(deviceStatus.storageTotalBytes)}</span></div>
+        <div className="phone-device-card"><small>BATTERY VOLTAGE</small><b>{deviceStatus.voltageMv == null ? "—" : (deviceStatus.voltageMv / 1000).toFixed(2) + " V"}</b><span>Reported by Android</span></div>
+      </div> : <div className="phone-app-empty">Battery, device and app-private storage details appear here after you request a refresh.</div>}
+      <small className="phone-files-note">Read-only diagnostics. WebPhone does not collect these values in the background or store them. Storage refers only to WebPhone's app-private files.</small>
+    </section>
     <section className="phone-apps">
       <div className="phone-apps-heading">
         <div><label>INSTALLED APPS</label><p>{appsStatus}</p></div>

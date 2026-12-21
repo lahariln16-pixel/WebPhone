@@ -85,3 +85,19 @@
 .phone-usage-row{display:flex;justify-content:space-between;gap:12px;padding:9px 4px;border-top:1px solid var(--line);font-size:10px;color:#b9c7d5}
 .phone-usage-row b{font:10px 'DM Mono';color:#9be7df}
 @media(max-width:520px){.phone-apps-heading,.phone-usage-heading{align-items:flex-start;flex-direction:column}.phone-apps-heading button,.phone-usage-heading button{width:100%}}
+
+
+.phone-device-status{margin-top:18px;padding:16px;border:1px solid #2c414f;border-radius:9px;background:#0a121b}
+.phone-device-heading{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.phone-device-heading label{font:9px 'DM Mono';letter-spacing:1.2px;color:#8da5b7}
+.phone-device-heading p{font-size:10px;color:#8b9bad;margin:5px 0 0}
+.phone-device-heading button{border:1px solid #39746f;border-radius:7px;background:#173b39;color:#b8eee3;padding:8px 11px;font-size:10px}
+.phone-device-heading button:disabled{opacity:.4;cursor:not-allowed}
+.phone-device-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin-top:13px}
+.phone-device-card{min-width:0;padding:12px;border:1px solid #263b49;border-radius:7px;background:#0c1721}
+.phone-device-card small,.phone-device-card b,.phone-device-card span{display:block;overflow-wrap:anywhere}
+.phone-device-card small{font:8px 'DM Mono';letter-spacing:1px;color:#8197a8}
+.phone-device-card b{margin-top:7px;font-size:15px;color:#dceaf2}
+.phone-device-card span{margin-top:4px;font-size:10px;color:#8fa4b4}
+.phone-device-wide{grid-column:1/-1}
+@media(max-width:520px){.phone-device-heading{align-items:flex-start;flex-direction:column}.phone-device-heading button{width:100%}}
