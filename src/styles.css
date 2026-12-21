@@ -60,3 +60,5 @@
 .phone-folder-breadcrumbs button:disabled{color:var(--text);cursor:default}
 .phone-folder-open{font-weight:700}
 .phone-folder-open:disabled{opacity:.5;cursor:default}
+
+.phone-transfer-row{display:flex;align-items:center;justify-content:space-between;gap:12px}.phone-transfer-cancel{border:1px solid #70434a;background:#27171d;color:#ffb6bd;border-radius:6px;padding:7px 10px;font-size:9px}.phone-transfer-cancel:disabled{opacity:.4}
