@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type PointerEvent } from "react";
-import { Monitor, Play, Square, Wifi, MousePointer2 } from "lucide-react";
+import { Monitor, Play, Square, Wifi, MousePointer2, ArrowLeft, Home, Layers, Bell, SlidersHorizontal } from "lucide-react";
 
 type SavedDevice = { pairId: string; browserSecret: string; apiUrl: string; deviceName: string };
 type PointerStart = { x: number; y: number; at: number; pointerId: number };
@@ -152,6 +152,13 @@ export default function ScreenMirror() {
       {!connected && <div className="mirror-placeholder"><Monitor size={36}/><b>Your phone screen will appear here</b><span>WebRTC sends video peer-to-peer. The Worker relays signaling only.</span></div>}
     </div>
     <div className="mirror-controls">{!listening ? <button className="primary-btn" onClick={connect}><Play size={16}/> Connect viewer</button> : <button className="mirror-stop" onClick={stop}><Square size={15}/> Disconnect viewer</button>}<span><Wifi size={14}/>{status}</span></div>
+    <div className="mirror-nav-controls">
+      <button type="button" disabled={!controlReady} onClick={() => sendGesture({ type: "nav", action: "back" })}><ArrowLeft size={15}/> Back</button>
+      <button type="button" disabled={!controlReady} onClick={() => sendGesture({ type: "nav", action: "home" })}><Home size={15}/> Home</button>
+      <button type="button" disabled={!controlReady} onClick={() => sendGesture({ type: "nav", action: "recents" })}><Layers size={15}/> Recent apps</button>
+      <button type="button" disabled={!controlReady} onClick={() => sendGesture({ type: "nav", action: "notifications" })}><Bell size={15}/> Notifications</button>
+      <button type="button" disabled={!controlReady} onClick={() => sendGesture({ type: "nav", action: "quick_settings" })}><SlidersHorizontal size={15}/> Quick settings</button>
+    </div>
     <div className="mirror-control-status"><MousePointer2 size={15}/>{controlReady ? "Remote touch ready — click/tap or drag on the phone screen." : "Touch control waits for the WebRTC data channel and WebPhone Accessibility permission on Android."}</div>
     {error && <div className="mirror-error">{error}</div>}
     <div className="mirror-tip">1. Connect viewer here. 2. Start screen sharing on Android and approve the system prompt. 3. Enable WebPhone remote control in Android Accessibility settings. 4. Tap or swipe directly on the mirrored screen.</div>
