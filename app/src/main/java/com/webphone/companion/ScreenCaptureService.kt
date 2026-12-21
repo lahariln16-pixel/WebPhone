@@ -4,129 +4,210 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
-import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
-import android.graphics.PixelFormat
-import android.hardware.display.DisplayManager
-import android.hardware.display.VirtualDisplay
-import android.media.ImageReader
 import android.media.projection.MediaProjection
-import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.IBinder
+import android.os.Handler
+import android.os.Looper
+import org.json.JSONObject
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import org.webrtc.*
+import java.util.concurrent.TimeUnit
 
 class ScreenCaptureService : Service() {
-    private var projection: MediaProjection? = null
-    private var display: VirtualDisplay? = null
-    private var reader: ImageReader? = null
-    private var frameCount = 0L
+    private val main = Handler(Looper.getMainLooper())
+    private val http = OkHttpClient.Builder().pingInterval(20, TimeUnit.SECONDS).build()
+    private var socket: WebSocket? = null
+    private var factory: PeerConnectionFactory? = null
+    private var peer: PeerConnection? = null
+    private var capturer: ScreenCapturerAndroid? = null
+    private var videoSource: VideoSource? = null
+    private var videoTrack: VideoTrack? = null
+    private var textureHelper: SurfaceTextureHelper? = null
+    private var egl: EglBase? = null
+    private var stopped = false
+    private val pendingRemoteIce = mutableListOf<IceCandidate>()
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_STOP) {
-            stopCapture()
-            stopSelf()
-            return START_NOT_STICKY
-        }
+        if (intent?.action == ACTION_STOP) { stopSharing(); stopSelf(); return START_NOT_STICKY }
         val resultCode = intent?.getIntExtra(EXTRA_RESULT_CODE, 0) ?: 0
-        val resultData = if (Build.VERSION.SDK_INT >= 33) {
+        val resultData: Intent? = if (Build.VERSION.SDK_INT >= 33) {
             intent?.getParcelableExtra(EXTRA_RESULT_DATA, Intent::class.java)
         } else {
             @Suppress("DEPRECATION")
             intent?.getParcelableExtra(EXTRA_RESULT_DATA)
         }
-        if (resultCode == 0 || resultData == null) {
-            stopSelf()
-            return START_NOT_STICKY
+        val api = intent?.getStringExtra(EXTRA_API).orEmpty().trimEnd('/')
+        val pairId = intent?.getStringExtra(EXTRA_PAIR_ID).orEmpty()
+        val token = intent?.getStringExtra(EXTRA_TOKEN).orEmpty()
+        if (resultCode == 0 || resultData == null || !api.startsWith("https://") || pairId.isBlank() || token.isBlank()) {
+            stopSelf(); return START_NOT_STICKY
         }
-        createChannel()
-        val notification = Notification.Builder(this, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_menu_view)
-            .setContentTitle("WebPhone screen sharing")
-            .setContentText("Your screen is being captured while sharing is active.")
-            .setOngoing(true)
-            .build()
-        if (Build.VERSION.SDK_INT >= 29) {
-            startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
-        } else {
-            startForeground(NOTIFICATION_ID, notification)
-        }
+        createNotification()
         try {
-            val manager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-            projection = manager.getMediaProjection(resultCode, resultData)
-            projection?.registerCallback(object : MediaProjection.Callback() {
-                override fun onStop() {
-                    stopCapture()
-                    stopSelf()
-                }
-            }, null)
+            PeerConnectionFactory.initialize(PeerConnectionFactory.InitializationOptions.builder(this).createInitializationOptions())
+            egl = EglBase.create()
+            factory = PeerConnectionFactory.builder()
+                .setVideoEncoderFactory(DefaultVideoEncoderFactory(egl!!.eglBaseContext, true, true))
+                .setVideoDecoderFactory(DefaultVideoDecoderFactory(egl!!.eglBaseContext))
+                .createPeerConnectionFactory()
+            videoSource = factory!!.createVideoSource(true)
+            textureHelper = SurfaceTextureHelper.create("WebPhoneCapture", egl!!.eglBaseContext)
+            capturer = ScreenCapturerAndroid(resultData, object : MediaProjection.Callback() {
+                override fun onStop() { main.post { stopSharing(); stopSelf() } }
+            })
+            capturer!!.initialize(textureHelper, this, videoSource!!.capturerObserver)
             val metrics = resources.displayMetrics
-            val width = metrics.widthPixels.coerceAtLeast(1)
-            val height = metrics.heightPixels.coerceAtLeast(1)
-            val density = metrics.densityDpi
-            reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
-            reader?.setOnImageAvailableListener({ source ->
-                val image = source.acquireLatestImage()
-                if (image != null) {
-                    frameCount++
-                    image.close()
-                }
-            }, null)
-            display = projection?.createVirtualDisplay(
-                "WebPhoneScreen",
-                width,
-                height,
-                density,
-                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-                reader?.surface,
-                null,
-                null
-            )
+            capturer!!.startCapture(metrics.widthPixels.coerceAtMost(1920), metrics.heightPixels.coerceAtMost(1080), 15)
+            val screenTrack = factory!!.createVideoTrack("webphone-screen", videoSource)
+            screenTrack.setEnabled(true)
+            videoTrack = screenTrack
             broadcastState(true)
-        } catch (_: Exception) {
-            stopCapture()
-            stopSelf()
+            connectSignaling(api, pairId, token)
+        } catch (e: Exception) {
+            broadcastError(e.message ?: "Could not start WebRTC screen capture")
+            stopSharing(); stopSelf()
         }
         return START_NOT_STICKY
     }
 
-    private fun broadcastState(active: Boolean) {
-        sendBroadcast(Intent(ACTION_STATE).setPackage(packageName).putExtra(EXTRA_ACTIVE, active))
-    }
-
-    private fun stopCapture() {
-        display?.release()
-        display = null
-        reader?.close()
-        reader = null
-        projection?.stop()
-        projection = null
-        broadcastState(false)
-        if (Build.VERSION.SDK_INT >= 24) {
-            (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).cancel(NOTIFICATION_ID)
-        }
-    }
-
-    private fun createChannel() {
+    private fun createNotification() {
         if (Build.VERSION.SDK_INT >= 26) {
             val manager = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
             manager.createNotificationChannel(NotificationChannel(CHANNEL_ID, "WebPhone screen sharing", NotificationManager.IMPORTANCE_LOW))
         }
+        val notification = Notification.Builder(this, CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.ic_menu_view)
+            .setContentTitle("WebPhone screen sharing")
+            .setContentText("Your screen is being streamed to your trusted browser.")
+            .setOngoing(true).build()
+        if (Build.VERSION.SDK_INT >= 29) startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
+        else startForeground(NOTIFICATION_ID, notification)
     }
 
-    override fun onDestroy() {
-        stopCapture()
-        super.onDestroy()
+    private fun connectSignaling(api: String, pairId: String, token: String) {
+        val wsBase = api.replaceFirst("https://", "wss://").replaceFirst("http://", "ws://")
+        val url = "$wsBase/api/stream?pairId=$pairId&role=device&credential=$token"
+        socket = http.newWebSocket(Request.Builder().url(url).build(), object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) { main.post { createOffer() } }
+            override fun onMessage(webSocket: WebSocket, text: String) { main.post { handleSignal(JSONObject(text)) } }
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                main.post { broadcastError(t.message ?: "Signaling connection failed") }
+            }
+            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                main.post { if (!stopped) broadcastError("Browser signaling disconnected") }
+            }
+        })
     }
+
+    private fun createOffer() {
+        if (stopped) return
+        val config = PeerConnection.RTCConfiguration(listOf(
+            PeerConnection.IceServer.builder("stun:stun.l.google.com:19302").createIceServer()
+        ))
+        peer = factory?.createPeerConnection(config, object : PeerConnection.Observer {
+            override fun onSignalingChange(state: PeerConnection.SignalingState) {}
+            override fun onIceConnectionChange(state: PeerConnection.IceConnectionState) {
+                broadcastStatus("WebRTC: " + state.name.lowercase())
+            }
+            override fun onIceConnectionReceivingChange(receiving: Boolean) {}
+            override fun onIceGatheringChange(state: PeerConnection.IceGatheringState) {}
+            override fun onIceCandidate(candidate: IceCandidate) {
+                socket?.send(JSONObject().put("type", "ice").put("candidate", candidate.sdp)
+                    .put("sdpMid", candidate.sdpMid).put("sdpMLineIndex", candidate.sdpMLineIndex).toString())
+            }
+            override fun onIceCandidatesRemoved(candidates: Array<out IceCandidate>) {}
+            override fun onAddStream(stream: MediaStream) {}
+            override fun onRemoveStream(stream: MediaStream) {}
+            override fun onDataChannel(channel: DataChannel) {}
+            override fun onRenegotiationNeeded() {}
+            override fun onAddTrack(receiver: RtpReceiver, streams: Array<out MediaStream>) {}
+        })
+        if (peer == null) { broadcastError("Could not create WebRTC peer"); return }
+        peer?.addTrack(videoTrack!!, listOf("webphone-screen"))
+        peer?.createOffer(object : SdpObserver {
+            override fun onCreateSuccess(description: SessionDescription) {
+                peer?.setLocalDescription(object : SdpObserver {
+                    override fun onSetSuccess() { socket?.send(JSONObject().put("type", "offer").put("sdp", description.description).toString()) }
+                    override fun onSetFailure(error: String) { broadcastError(error) }
+                    override fun onCreateSuccess(p0: SessionDescription) {}
+                    override fun onCreateFailure(p0: String) {}
+                }, description)
+            }
+            override fun onSetSuccess() {}
+            override fun onCreateFailure(error: String) { broadcastError(error) }
+            override fun onSetFailure(error: String) { broadcastError(error) }
+        }, MediaConstraints())
+    }
+
+    private fun handleSignal(message: JSONObject) {
+        when (message.optString("type")) {
+            "answer" -> {
+                val sdp = message.optString("sdp")
+                if (sdp.isNotBlank()) peer?.setRemoteDescription(object : SdpObserver {
+                    override fun onSetSuccess() {
+                        synchronized(pendingRemoteIce) {
+                            pendingRemoteIce.forEach { peer?.addIceCandidate(it) }
+                            pendingRemoteIce.clear()
+                        }
+                        broadcastStatus("Browser answer received")
+                    }
+                    override fun onSetFailure(error: String) { broadcastError(error) }
+                    override fun onCreateSuccess(p0: SessionDescription) {}
+                    override fun onCreateFailure(p0: String) {}
+                }, SessionDescription(SessionDescription.Type.ANSWER, sdp))
+            }
+            "ice" -> {
+                val candidate = message.optString("candidate")
+                if (candidate.isNotBlank()) {
+                    val ice = IceCandidate(message.optString("sdpMid", "0"), message.optInt("sdpMLineIndex", 0), candidate)
+                    if (peer?.remoteDescription != null) peer?.addIceCandidate(ice)
+                    else synchronized(pendingRemoteIce) { pendingRemoteIce.add(ice) }
+                }
+            }
+            "hangup" -> { stopSharing(); stopSelf() }
+        }
+    }
+
+    private fun broadcastState(active: Boolean) = sendBroadcast(Intent(ACTION_STATE).setPackage(packageName).putExtra(EXTRA_ACTIVE, active))
+    private fun broadcastStatus(value: String) = sendBroadcast(Intent(ACTION_STATE).setPackage(packageName).putExtra(EXTRA_STATUS, value))
+    private fun broadcastError(value: String) = sendBroadcast(Intent(ACTION_STATE).setPackage(packageName).putExtra(EXTRA_ERROR, value))
+
+    private fun stopSharing() {
+        if (stopped) return
+        stopped = true
+        try { socket?.send(JSONObject().put("type", "hangup").toString()); socket?.close(1000, "Screen sharing stopped") } catch (_: Exception) {}
+        try { capturer?.stopCapture() } catch (_: Exception) {}
+        try { capturer?.dispose() } catch (_: Exception) {}
+        videoTrack?.dispose(); videoSource?.dispose(); peer?.close(); peer?.dispose()
+        textureHelper?.dispose(); factory?.dispose(); egl?.release()
+        socket = null; capturer = null; videoTrack = null; videoSource = null; peer = null; textureHelper = null; factory = null; egl = null
+        broadcastState(false)
+        (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).cancel(NOTIFICATION_ID)
+        if (Build.VERSION.SDK_INT >= 24) stopForeground(STOP_FOREGROUND_REMOVE) else @Suppress("DEPRECATION") stopForeground(true)
+    }
+
+    override fun onDestroy() { stopSharing(); http.dispatcher.executorService.shutdown(); super.onDestroy() }
 
     companion object {
         const val ACTION_STOP = "com.webphone.companion.STOP_CAPTURE"
         const val ACTION_STATE = "com.webphone.companion.CAPTURE_STATE"
         const val EXTRA_ACTIVE = "active"
+        const val EXTRA_STATUS = "status"
+        const val EXTRA_ERROR = "error"
         const val EXTRA_RESULT_CODE = "result_code"
         const val EXTRA_RESULT_DATA = "result_data"
+        const val EXTRA_API = "api"
+        const val EXTRA_PAIR_ID = "pair_id"
+        const val EXTRA_TOKEN = "token"
         private const val CHANNEL_ID = "webphone_screen_capture"
         private const val NOTIFICATION_ID = 7301
     }

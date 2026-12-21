@@ -112,11 +112,22 @@ class MainActivity : Activity() {
         super.onActivityResult(requestCode,resultCode,data)
         if(requestCode==projectionRequest) {
             if(resultCode==RESULT_OK && data!=null) {
+                val prefs=getPreferences(0)
+                val apiUrl=prefs.getString("api","") ?: ""
+                val pairId=prefs.getString("pairId","") ?: ""
+                val encrypted=prefs.getString("token","") ?: ""
+                if(apiUrl.isBlank() || pairId.isBlank() || encrypted.isBlank()) {
+                    toast("Pair this phone and restore its trusted connection first.")
+                    return
+                }
                 val intent=Intent(this,ScreenCaptureService::class.java)
                     .putExtra(ScreenCaptureService.EXTRA_RESULT_CODE,resultCode)
                     .putExtra(ScreenCaptureService.EXTRA_RESULT_DATA,data)
+                    .putExtra(ScreenCaptureService.EXTRA_API,apiUrl)
+                    .putExtra(ScreenCaptureService.EXTRA_PAIR_ID,pairId)
+                    .putExtra(ScreenCaptureService.EXTRA_TOKEN,decrypt(encrypted))
                 if(android.os.Build.VERSION.SDK_INT>=26) startForegroundService(intent) else startService(intent)
-                toast("Screen capture started with your permission.")
+                toast("Screen capture approved. Open Screen mirror on your laptop first.")
             } else toast("Screen sharing was not started.")
         }
     }
