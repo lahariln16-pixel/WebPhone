@@ -55,6 +55,13 @@ class ScreenCaptureService : Service() {
         }
     }
 
+    override fun onCreate() {
+        super.onCreate()
+        val filter = IntentFilter(ACTION_SHARE_CLIPBOARD)
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(clipboardReceiver, filter, RECEIVER_NOT_EXPORTED)
+        else @Suppress("DEPRECATION") registerReceiver(clipboardReceiver, filter)
+    }
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -479,7 +486,7 @@ class ScreenCaptureService : Service() {
         if (Build.VERSION.SDK_INT >= 24) stopForeground(STOP_FOREGROUND_REMOVE) else @Suppress("DEPRECATION") stopForeground(true)
     }
 
-    override fun onDestroy() { stopSharing(); http.dispatcher.executorService.shutdown(); super.onDestroy() }
+    override fun onDestroy() { try { unregisterReceiver(clipboardReceiver) } catch (_: Exception) {}; stopSharing(); http.dispatcher.executorService.shutdown(); super.onDestroy() }
 
     companion object {
         const val ACTION_STOP = "com.webphone.companion.STOP_CAPTURE"
