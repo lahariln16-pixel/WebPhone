@@ -16,6 +16,8 @@ export default function ScreenMirror() {
   const [listening, setListening] = useState(false);
   const [controlReady, setControlReady] = useState(false);
   const [keyboardText, setKeyboardText] = useState("");
+  const [clipboardText, setClipboardText] = useState("");
+  const [phoneClipboard, setPhoneClipboard] = useState("");
   const [files, setFiles] = useState<SharedFile[]>([]);
   const [folderStack, setFolderStack] = useState<Array<{ id: string | null; name: string }>>([{ id: null, name: "Shared folder" }]);
   const [fileStatus, setFileStatus] = useState("Connect and choose a shared folder on Android.");
