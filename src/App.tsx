@@ -28,7 +28,9 @@ function App() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [toast, setToast] = useState("");
   const [pairingOpen, setPairingOpen] = useState(false);
-  const [deviceName, setDeviceName] = useState(() => {\n    try { return (JSON.parse(localStorage.getItem("webphone-paired-device") ?? "null") as { deviceName?: string } | null)?.deviceName ?? ""; } catch { return ""; }\n  });
+  const [deviceName, setDeviceName] = useState(() => {
+    try { return (JSON.parse(localStorage.getItem("webphone-paired-device") ?? "null") as { deviceName?: string } | null)?.deviceName ?? ""; } catch { return ""; }
+  });
   const notify = (message: string) => { setToast(message); window.setTimeout(() => setToast(""), 2600); };
   const activeNav = nav.find((item) => item.label === section);
   const pageTitle = section === "Overview" ? "Device overview" : section;
