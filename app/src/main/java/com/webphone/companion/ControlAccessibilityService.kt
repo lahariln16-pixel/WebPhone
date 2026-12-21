@@ -7,7 +7,7 @@ import android.view.accessibility.AccessibilityEvent
 
 class ControlAccessibilityService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        // Events are intentionally not collected or uploaded in this foundation milestone.
+        // Accessibility events are deliberately not collected or uploaded.
     }
 
     override fun onInterrupt() = Unit
@@ -16,6 +16,17 @@ class ControlAccessibilityService : AccessibilityService() {
         val path = Path().apply { moveTo(x, y) }
         val gesture = GestureDescription.Builder()
             .addStroke(GestureDescription.StrokeDescription(path, 0, 60))
+            .build()
+        return dispatchGesture(gesture, null, null)
+    }
+
+    fun performSwipe(x: Float, y: Float, endX: Float, endY: Float, durationMs: Long): Boolean {
+        val path = Path().apply {
+            moveTo(x, y)
+            lineTo(endX, endY)
+        }
+        val gesture = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(path, 0, durationMs.coerceIn(120L, 1200L)))
             .build()
         return dispatchGesture(gesture, null, null)
     }
