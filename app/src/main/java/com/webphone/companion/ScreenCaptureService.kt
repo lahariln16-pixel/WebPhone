@@ -172,6 +172,12 @@ class ScreenCaptureService : Service() {
                 broadcastStatus("Enable WebPhone remote control in Android Accessibility settings")
                 return
             }
+            if (type == "nav") {
+                val action = command.optString("action")
+                if (action !in setOf("back", "home", "recents", "notifications", "quick_settings")) return
+                if (!accessibility.performNavigation(action)) broadcastStatus("Navigation action was not accepted")
+                return
+            }
             val width = resources.displayMetrics.widthPixels.toFloat()
             val height = resources.displayMetrics.heightPixels.toFloat()
             fun coordinate(key: String, limit: Float): Float? {
