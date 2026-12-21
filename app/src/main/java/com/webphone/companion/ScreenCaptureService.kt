@@ -21,7 +21,7 @@ import org.webrtc.*
 import java.util.concurrent.TimeUnit
 import java.nio.ByteBuffer
 import android.provider.DocumentsContract
-import android.database.Cursor
+import android.util.Base64
 import org.json.JSONArray
 
 class ScreenCaptureService : Service() {
@@ -174,6 +174,10 @@ class ScreenCaptureService : Service() {
                 sendSharedFolderListing(command.optString("requestId"))
                 return
             }
+            if (type == "file_download") {
+                downloadSharedFile(command.optString("requestId"), command.optString("id"), command.optString("name"), command.optString("mimeType"))
+                return
+            }
             val accessibility = ControlAccessibilityService.activeInstance
             if (accessibility == null) {
                 broadcastStatus("Enable WebPhone remote control in Android Accessibility settings")
@@ -262,11 +266,43 @@ class ScreenCaptureService : Service() {
         }
     }
 
-    private fun sendFileMessage(message: JSONObject) {
+    private fun sendFileMessage(message: JSONObject): Boolean {
         val bytes = message.toString().toByteArray(Charsets.UTF_8)
-        if (bytes.size > 48 * 1024) return
-        controlChannel?.takeIf { it.state() == DataChannel.State.OPEN }
-            ?.send(DataChannel.Buffer(ByteBuffer.wrap(bytes), false))
+        if (bytes.size > 48 * 1024) return false
+        val channel = controlChannel?.takeIf { it.state() == DataChannel.State.OPEN } ?: return false
+        return channel.send(DataChannel.Buffer(ByteBuffer.wrap(bytes), false))
+    }
+
+
+    private fun downloadSharedFile(requestId: String, documentId: String, name: String, mimeType: String) {
+        if (requestId.isBlank() || documentId.isBlank()) return
+        Thread {
+            try {
+                val raw = getSharedPreferences("MainActivity", MODE_PRIVATE).getString("sharedFolderUri", null)
+                    ?: throw IllegalStateException("Choose a shared folder in Android first.")
+                val treeUri = android.net.Uri.parse(raw)
+                val documentUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, documentId)
+                val input = contentResolver.openInputStream(documentUri) ?: throw IllegalStateException("Could not open this file.")
+                val bytes = input.use { it.readBytes() }
+                if (bytes.size > 8 * 1024 * 1024) throw IllegalStateException("Files are limited to 8 MB per transfer.")
+                sendFileMessage(JSONObject().put("type", "file_download_start").put("requestId", requestId)
+                    .put("name", name.take(180)).put("mimeType", mimeType).put("size", bytes.size))
+                var offset = 0
+                var index = 0
+                while (offset < bytes.size && !stopped) {
+                    val end = minOf(offset + 1800, bytes.size)
+                    val data = Base64.encodeToString(bytes.copyOfRange(offset, end), Base64.NO_WRAP)
+                    while (!stopped && (controlChannel?.bufferedAmount() ?: 0L) > 256 * 1024) Thread.sleep(10)
+                    if (!sendFileMessage(JSONObject().put("type", "file_download_chunk").put("requestId", requestId)
+                            .put("index", index++).put("data", data))) throw IllegalStateException("Transfer channel closed.")
+                    offset = end
+                }
+                if (!stopped) sendFileMessage(JSONObject().put("type", "file_download_end").put("requestId", requestId))
+            } catch (e: Exception) {
+                sendFileMessage(JSONObject().put("type", "file_transfer_error").put("requestId", requestId)
+                    .put("error", e.message ?: "Download failed"))
+            }
+        }.start()
     }
 
     private fun handleSignal(message: JSONObject) {
