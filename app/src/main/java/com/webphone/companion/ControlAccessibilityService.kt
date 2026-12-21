@@ -12,6 +12,18 @@ class ControlAccessibilityService : AccessibilityService() {
 
     override fun onInterrupt() = Unit
 
+    fun performNavigation(action: String): Boolean {
+        val globalAction = when (action) {
+            "back" -> GLOBAL_ACTION_BACK
+            "home" -> GLOBAL_ACTION_HOME
+            "recents" -> GLOBAL_ACTION_RECENTS
+            "notifications" -> GLOBAL_ACTION_NOTIFICATIONS
+            "quick_settings" -> GLOBAL_ACTION_QUICK_SETTINGS
+            else -> return false
+        }
+        return performGlobalAction(globalAction)
+    }
+
     fun performTap(x: Float, y: Float): Boolean {
         val path = Path().apply { moveTo(x, y) }
         val gesture = GestureDescription.Builder()
