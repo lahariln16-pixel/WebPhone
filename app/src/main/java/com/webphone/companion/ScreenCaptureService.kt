@@ -309,8 +309,20 @@ class ScreenCaptureService : Service() {
                 val treeUri = android.net.Uri.parse(raw)
                 val documentUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, documentId)
                 val input = contentResolver.openInputStream(documentUri) ?: throw IllegalStateException("Could not open this file.")
-                val bytes = input.use { it.readBytes() }
-                if (bytes.size > 8 * 1024 * 1024) throw IllegalStateException("Files are limited to 8 MB per transfer.")
+                // Enforce the limit while reading, rather than after an unbounded read.
+                val bytes = input.use {
+                    val output = ByteArrayOutputStream()
+                    val buffer = ByteArray(8192)
+                    var total = 0
+                    while (true) {
+                        val count = it.read(buffer)
+                        if (count < 0) break
+                        total += count
+                        if (total > 8 * 1024 * 1024) throw IllegalStateException("Files are limited to 8 MB per transfer.")
+                        output.write(buffer, 0, count)
+                    }
+                    output.toByteArray()
+                }
                 sendFileMessage(JSONObject().put("type", "file_download_start").put("requestId", requestId)
                     .put("name", name.take(180)).put("mimeType", mimeType).put("size", bytes.size))
                 var offset = 0
@@ -338,6 +350,10 @@ class ScreenCaptureService : Service() {
         val size = command.optLong("size", -1L)
         if (requestId.isBlank() || name.isBlank() || name.length > 180 || size < 0 || size > 8L * 1024 * 1024) {
             sendFileMessage(JSONObject().put("type", "file_transfer_error").put("requestId", requestId).put("error", "Invalid upload or file exceeds 8 MB."))
+            return
+        }
+        if (uploadRequestId != null) {
+            sendFileMessage(JSONObject().put("type", "file_transfer_error").put("requestId", requestId).put("error", "Another upload is already in progress. Wait for it to finish first."))
             return
         }
         if (getSharedPreferences("MainActivity", MODE_PRIVATE).getString("sharedFolderUri", null).isNullOrBlank()) {
