@@ -74,7 +74,11 @@ export default function ScreenMirror() {
             dataEvent.channel.onmessage = (messageEvent) => {
               try {
                 const message = JSON.parse(String(messageEvent.data)) as { type: string; requestId?: string; items?: SharedFile[]; error?: string };
-                if (message.type === "files_list") {
+                if (message.type === "phone_clipboard") {
+          setPhoneClipboard(String((message as {text?:string}).text || "").slice(0,10000));
+        } else if (message.type === "clipboard_set_complete") {
+          setTransferStatus("Copied laptop text to the phone clipboard.");
+        } else if (message.type === "files_list") {
                   setFiles(Array.isArray(message.items) ? message.items : []);
                   setFileStatus(String(message.items?.length ?? 0) + " items in the shared folder");
                 } else if (message.type === "files_error") {
@@ -298,6 +302,13 @@ export default function ScreenMirror() {
       <small>Text is sent only when you press Send. Password fields are blocked; insertion appends or replaces the selected text.</small>
     </form>
     {error && <div className="mirror-error">{error}</div>}
+    <section className="phone-clipboard">
+      <div className="phone-notifications-heading"><div><label>CLIPBOARD SYNC</label><p>Send text to Android or explicitly share the phone clipboard from the companion app.</p></div></div>
+      <textarea value={clipboardText} onChange={event => setClipboardText(event.target.value)} maxLength={10000} placeholder="Text to copy to your phone…" disabled={!controlReady}/>
+      <button type="button" disabled={!controlReady || !clipboardText} onClick={() => { sendGesture({ type: "clipboard_set", text: clipboardText }); setClipboardText(""); }}>Copy to phone</button>
+      <div className="phone-clipboard-received"><label>PHONE CLIPBOARD</label><p>{phoneClipboard || "Tap SHARE PHONE CLIPBOARD WITH BROWSER in the Android companion app."}</p>{phoneClipboard && <button type="button" onClick={() => { void navigator.clipboard.writeText(phoneClipboard).then(() => setTransferStatus("Phone clipboard copied to laptop.")).catch(() => setTransferStatus("Browser clipboard permission was denied.")); }}>Copy to laptop</button>}</div>
+      <small className="phone-files-note">Phone clipboard reads require an explicit Android action. Browser clipboard writes require your click and browser permission.</small>
+    </section>
     <section className="phone-files">
       <div className="phone-files-heading">
         <div><label>PHONE STORAGE</label><p>{fileStatus}</p></div>
