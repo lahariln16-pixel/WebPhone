@@ -5,6 +5,8 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
 import android.content.Intent
+import android.content.BroadcastReceiver
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.media.projection.MediaProjection
 import android.os.Build
@@ -44,6 +46,24 @@ class ScreenCaptureService : Service() {
     private var uploadMimeType = "application/octet-stream"
     private var uploadExpectedBytes = 0
     private var uploadBuffer = ByteArrayOutputStream()
+    private val notificationReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: android.content.Context?, intent: Intent?) {
+            val title = intent?.getStringExtra(NotificationMirrorService.EXTRA_TITLE).orEmpty().take(240)
+            val body = intent?.getStringExtra(NotificationMirrorService.EXTRA_TEXT).orEmpty().take(1000)
+            val app = intent?.getStringExtra(NotificationMirrorService.EXTRA_PACKAGE).orEmpty().take(160)
+            val postedAt = intent?.getLongExtra(NotificationMirrorService.EXTRA_POSTED_AT, System.currentTimeMillis()) ?: System.currentTimeMillis()
+            if (title.isBlank() && body.isBlank()) return
+            sendFileMessage(JSONObject().put("type", "phone_notification").put("title", title)
+                .put("text", body).put("app", app).put("postedAt", postedAt))
+        }
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        val filter = IntentFilter(NotificationMirrorService.ACTION_NOTIFICATION)
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(notificationReceiver, filter, RECEIVER_NOT_EXPORTED)
+        else @Suppress("DEPRECATION") registerReceiver(notificationReceiver, filter)
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -460,7 +480,7 @@ class ScreenCaptureService : Service() {
         if (Build.VERSION.SDK_INT >= 24) stopForeground(STOP_FOREGROUND_REMOVE) else @Suppress("DEPRECATION") stopForeground(true)
     }
 
-    override fun onDestroy() { stopSharing(); http.dispatcher.executorService.shutdown(); super.onDestroy() }
+    override fun onDestroy() { try { unregisterReceiver(notificationReceiver) } catch (_: Exception) {}; stopSharing(); http.dispatcher.executorService.shutdown(); super.onDestroy() }
 
     companion object {
         const val ACTION_STOP = "com.webphone.companion.STOP_CAPTURE"
