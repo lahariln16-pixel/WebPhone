@@ -13,7 +13,8 @@ export default function ScreenMirror() {
   const [error, setError] = useState("");
   const [connected, setConnected] = useState(false);
   const [listening, setListening] = useState(false);
-  const [controlReady, setControlReady] = useState(false);\n  const [keyboardText, setKeyboardText] = useState("");
+  const [controlReady, setControlReady] = useState(false);
+  const [keyboardText, setKeyboardText] = useState("");
   const pendingIce = useRef<RTCIceCandidateInit[]>([]);
   const remoteReady = useRef(false);
 
