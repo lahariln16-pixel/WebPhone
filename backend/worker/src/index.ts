@@ -186,7 +186,7 @@ export default {
         return "error" in result ? json(result,401,headers) : json(result,200,headers);
       }
       if (path === "/api/pair/revoke") {
-        const result=session.revoke(secretHash);
+        const result=await session.revoke(secretHash);
         return "error" in result ? json(result,401,headers) : json(result,200,headers);
       }
       return json({error:"not_found"},404,headers);
