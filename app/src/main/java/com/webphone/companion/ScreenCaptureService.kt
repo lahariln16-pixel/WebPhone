@@ -177,7 +177,7 @@ class ScreenCaptureService : Service() {
             val command = JSONObject(raw)
             val type = command.optString("type")
             if (type == "files_list") {
-                sendSharedFolderListing(command.optString("requestId"))
+                sendSharedFolderListing(command.optString("requestId"), command.optString("documentId"))
                 return
             }
             if (type == "file_download") {
@@ -239,7 +239,7 @@ class ScreenCaptureService : Service() {
     }
 
 
-    private fun sendSharedFolderListing(requestId: String) {
+    private fun sendSharedFolderListing(requestId: String, requestedDocumentId: String = "") {
         val channel = controlChannel
         if (channel == null || channel.state() != DataChannel.State.OPEN) return
         try {
@@ -251,7 +251,15 @@ class ScreenCaptureService : Service() {
             }
             val treeUri = android.net.Uri.parse(rawUri)
             val rootId = DocumentsContract.getTreeDocumentId(treeUri)
-            val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, rootId)
+            val parentId = requestedDocumentId.ifBlank { rootId }
+            // Resolve the requested folder through the granted SAF tree URI.
+            val parentUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, parentId)
+            contentResolver.query(parentUri, arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID), null, null, null)?.use { cursor ->
+                if (!cursor.moveToFirst() || cursor.getString(0) != parentId) {
+                    throw SecurityException("That folder is not available in the shared location.")
+                }
+            } ?: throw IllegalStateException("Could not open this folder.")
+            val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentId)
             val projection = arrayOf(
                 DocumentsContract.Document.COLUMN_DOCUMENT_ID,
                 DocumentsContract.Document.COLUMN_DISPLAY_NAME,
@@ -278,7 +286,7 @@ class ScreenCaptureService : Service() {
                     count++
                 }
             }
-            sendFileMessage(JSONObject().put("type", "files_list").put("requestId", requestId).put("items", entries))
+            sendFileMessage(JSONObject().put("type", "files_list").put("requestId", requestId).put("folderId", parentId).put("items", entries))
         } catch (e: Exception) {
             sendFileMessage(JSONObject().put("type", "files_error").put("requestId", requestId).put("error", e.message ?: "Could not read shared folder"))
         }
