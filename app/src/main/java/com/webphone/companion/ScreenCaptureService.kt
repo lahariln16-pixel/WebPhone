@@ -32,6 +32,7 @@ class ScreenCaptureService : Service() {
     private var textureHelper: SurfaceTextureHelper? = null
     private var egl: EglBase? = null
     private var stopped = false
+    private val pendingRemoteIce = mutableListOf<IceCandidate>()
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -152,7 +153,13 @@ class ScreenCaptureService : Service() {
             "answer" -> {
                 val sdp = message.optString("sdp")
                 if (sdp.isNotBlank()) peer?.setRemoteDescription(object : SdpObserver {
-                    override fun onSetSuccess() { broadcastStatus("Browser answer received") }
+                    override fun onSetSuccess() {
+                        synchronized(pendingRemoteIce) {
+                            pendingRemoteIce.forEach { peer?.addIceCandidate(it) }
+                            pendingRemoteIce.clear()
+                        }
+                        broadcastStatus("Browser answer received")
+                    }
                     override fun onSetFailure(error: String) { broadcastError(error) }
                     override fun onCreateSuccess(p0: SessionDescription) {}
                     override fun onCreateFailure(p0: String) {}
@@ -160,9 +167,11 @@ class ScreenCaptureService : Service() {
             }
             "ice" -> {
                 val candidate = message.optString("candidate")
-                if (candidate.isNotBlank()) peer?.addIceCandidate(IceCandidate(
-                    message.optString("sdpMid", "0"), message.optInt("sdpMLineIndex", 0), candidate
-                ))
+                if (candidate.isNotBlank()) {
+                    val ice = IceCandidate(message.optString("sdpMid", "0"), message.optInt("sdpMLineIndex", 0), candidate)
+                    if (peer?.remoteDescription != null) peer?.addIceCandidate(ice)
+                    else synchronized(pendingRemoteIce) { pendingRemoteIce.add(ice) }
+                }
             }
             "hangup" -> { stopSharing(); stopSelf() }
         }
