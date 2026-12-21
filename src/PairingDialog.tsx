@@ -20,7 +20,7 @@ const explainError = (value: unknown) => {
 
 export default function PairingDialog({ onClose, onPaired }: Props) {
   const [apiUrl, setApiUrl] = useState(savedApi());
-  const [session, setSession] = useState<PairStart | null>(null);
+  const [session, setSession] = useState<PairStart | null>(() => {\n    try { const saved = localStorage.getItem("webphone-pair-session"); return saved ? { ...JSON.parse(saved) as Omit<PairStart, "code">, code: "" } : null; } catch { return null; }\n  });
   const [status, setStatus] = useState<PairStatus | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -44,7 +44,7 @@ export default function PairingDialog({ onClose, onPaired }: Props) {
     try {
       localStorage.setItem("webphone-pairing-api", apiUrl.trim().replace(/\/+$/, ""));
       const data = await request("/api/pair/start", {}) as unknown as PairStart;
-      setSession(data);
+      localStorage.setItem("webphone-pair-session", JSON.stringify({ pairId: data.pairId, browserSecret: data.browserSecret, expiresAt: data.expiresAt }));\n      setSession(data);
     } catch (e) { setError(e instanceof Error ? e.message : "Pairing could not start."); }
     finally { setBusy(false); }
   };
@@ -57,7 +57,7 @@ export default function PairingDialog({ onClose, onPaired }: Props) {
         setStatus(next);
         if (next.state === "approved" && next.deviceName) {
           window.clearInterval(timer.current);
-          onPaired(next.deviceName);
+          localStorage.setItem("webphone-paired-device", JSON.stringify({ pairId: session.pairId, browserSecret: session.browserSecret, deviceName: next.deviceName, apiUrl: apiUrl.trim().replace(/\\/+$/, "") }));\n          onPaired(next.deviceName);
         }
       } catch (e) {
         setError(e instanceof Error ? e.message : "Pairing status could not be checked.");
@@ -83,12 +83,12 @@ export default function PairingDialog({ onClose, onPaired }: Props) {
     try {
       await request("/api/pair/approve", { pairId: session.pairId, browserSecret: session.browserSecret });
       setStatus({ ...status, state: "approved" });
-      onPaired(status.deviceName);
+      localStorage.setItem("webphone-paired-device", JSON.stringify({ pairId: session.pairId, browserSecret: session.browserSecret, deviceName: status.deviceName, apiUrl: apiUrl.trim().replace(/\\/+$/, "") }));\n      onPaired(status.deviceName);
     } catch (e) { setError(e instanceof Error ? e.message : "Approval failed."); }
     finally { setBusy(false); }
   };
 
-  const copyCode = async () => {
+  const disconnect = async () => {\n    if (!session) return;\n    setBusy(true); setError("");\n    try { await request("/api/pair/revoke", { pairId: session.pairId, browserSecret: session.browserSecret });\n      localStorage.removeItem("webphone-pair-session"); localStorage.removeItem("webphone-paired-device"); onPaired(""); onClose();\n    } catch (e) { setError(e instanceof Error ? e.message : "Could not revoke this device."); }\n    finally { setBusy(false); }\n  };\n\n  const copyCode = async () => {
     if (!session) return;
     try { await navigator.clipboard.writeText(session.code); setCopied(true); window.setTimeout(() => setCopied(false), 1500); }
     catch { setError("Clipboard access was blocked. Select and copy the code manually."); }
@@ -104,10 +104,10 @@ export default function PairingDialog({ onClose, onPaired }: Props) {
       <label className="pair-label" htmlFor="worker-url">PAIRING WORKER URL</label>
       <input id="worker-url" className="pair-input" value={apiUrl} onChange={(e) => setApiUrl(e.target.value)} placeholder="https://webphone-pairing.your-subdomain.workers.dev"/>
       {!session ? <button className="primary-btn pair-start" disabled={busy || !apiUrl.trim()} onClick={() => void start()}>{busy ? <LoaderCircle className="spin" size={16}/> : <LockKeyhole size={16}/>} Generate secure pairing code</button> : <>
-        <div className="pair-code-wrap"><span>ONE-TIME PAIRING CODE</span><div className="pair-code">{session.code}</div><button className="copy-code" onClick={() => void copyCode()}><Copy size={14}/>{copied ? "Copied" : "Copy code"}</button><small>Expires in {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2,"0")}</small></div>
-        <div className={`pair-state ${status?.state === "claimed" ? "claimed" : ""}`}><span className="pair-state-dot"/><div><b>{status?.state === "claimed" ? "Phone is requesting access" : "Waiting for your phone"}</b><span>{status?.state === "claimed" ? `${status.deviceName ?? "Your device"} wants to pair with this browser.` : "Open WebPhone on Android and enter the code above."}</span></div></div>
+        {session.code ? <div className="pair-code-wrap"><span>ONE-TIME PAIRING CODE</span><div className="pair-code">{session.code}</div><button className="copy-code" onClick={() => void copyCode()}><Copy size={14}/>{copied ? "Copied" : "Copy code"}</button><small>Expires in {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2,"0")}</small></div> : null}
+        <div className={`pair-state ${status?.state === "claimed" || status?.state === "approved" ? "claimed" : ""}`}><span className="pair-state-dot"/><div><b>{status?.state === "approved" ? "Device paired" : status?.state === "claimed" ? "Phone is requesting access" : "Waiting for your phone"}</b><span>{status?.state === "approved" ? `${status.deviceName ?? "Your phone"} is remembered. You will not need to pair again.` : status?.state === "claimed" ? `${status.deviceName ?? "Your device"} wants to pair with this browser.` : "Open WebPhone on Android and enter the code above."}</span></div></div>
         {status?.state === "claimed" && <button className="primary-btn pair-start" disabled={busy} onClick={() => void approve()}>{busy ? <LoaderCircle className="spin" size={16}/> : <Check size={16}/>} Approve this device</button>}
-        <button className="pair-reset" onClick={() => { setSession(null); setStatus(null); setError(""); }}>Generate a new code</button>
+        {status?.state === "approved" ? <button className="pair-reset" disabled={busy} onClick={() => void disconnect()}>Disconnect and revoke this device</button> : <button className="pair-reset" onClick={() => { localStorage.removeItem("webphone-pair-session"); setSession(null); setStatus(null); setError(""); }}>Generate a new code</button>}
       </>}
       {error && <div className="pair-error">{error}</div>}
       <div className="pair-privacy"><LockKeyhole size={13}/> The code expires after five minutes. Approval is always manual.</div>
