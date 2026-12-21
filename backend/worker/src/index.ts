@@ -130,7 +130,7 @@ export default {
         const found=await lookup.json() as {pairId?:string};
         if (!lookup.ok || !found.pairId) return json({error:"invalid_or_expired_code"},400,headers);
         const result=await env.PAIRINGS.getByName(found.pairId).claim(await hash(code),deviceName);
-        return "error" in result ? json(result,400,headers) : json(result,200,headers);
+        return "error" in result ? json(result,400,headers) : json({ ...result, pairId: found.pairId },200,headers);
       }
       if (path === "/api/device/connect") {
         const token=str(b,"deviceToken",128), pairId=str(b,"pairId",64);
