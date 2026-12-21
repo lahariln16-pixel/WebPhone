@@ -20,7 +20,9 @@ const explainError = (value: unknown) => {
 
 export default function PairingDialog({ onClose, onPaired }: Props) {
   const [apiUrl, setApiUrl] = useState(savedApi());
-  const [session, setSession] = useState<PairStart | null>(() => {\n    try { const saved = localStorage.getItem("webphone-pair-session"); return saved ? { ...JSON.parse(saved) as Omit<PairStart, "code">, code: "" } : null; } catch { return null; }\n  });
+  const [session, setSession] = useState<PairStart | null>(() => {
+    try { const saved = localStorage.getItem("webphone-pair-session"); return saved ? { ...JSON.parse(saved) as Omit<PairStart, "code">, code: "" } : null; } catch { return null; }
+  });
   const [status, setStatus] = useState<PairStatus | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -44,7 +46,8 @@ export default function PairingDialog({ onClose, onPaired }: Props) {
     try {
       localStorage.setItem("webphone-pairing-api", apiUrl.trim().replace(/\/+$/, ""));
       const data = await request("/api/pair/start", {}) as unknown as PairStart;
-      localStorage.setItem("webphone-pair-session", JSON.stringify({ pairId: data.pairId, browserSecret: data.browserSecret, expiresAt: data.expiresAt }));\n      setSession(data);
+      localStorage.setItem("webphone-pair-session", JSON.stringify({ pairId: data.pairId, browserSecret: data.browserSecret, expiresAt: data.expiresAt }));
+      setSession(data);
     } catch (e) { setError(e instanceof Error ? e.message : "Pairing could not start."); }
     finally { setBusy(false); }
   };
@@ -57,7 +60,8 @@ export default function PairingDialog({ onClose, onPaired }: Props) {
         setStatus(next);
         if (next.state === "approved" && next.deviceName) {
           window.clearInterval(timer.current);
-          localStorage.setItem("webphone-paired-device", JSON.stringify({ pairId: session.pairId, browserSecret: session.browserSecret, deviceName: next.deviceName, apiUrl: apiUrl.trim().replace(/\\/+$/, "") }));\n          onPaired(next.deviceName);
+          localStorage.setItem("webphone-paired-device", JSON.stringify({ pairId: session.pairId, browserSecret: session.browserSecret, deviceName: next.deviceName, apiUrl: apiUrl.trim().replace(/\/+$/, "") }));
+          onPaired(next.deviceName);
         }
       } catch (e) {
         setError(e instanceof Error ? e.message : "Pairing status could not be checked.");
@@ -83,12 +87,22 @@ export default function PairingDialog({ onClose, onPaired }: Props) {
     try {
       await request("/api/pair/approve", { pairId: session.pairId, browserSecret: session.browserSecret });
       setStatus({ ...status, state: "approved" });
-      localStorage.setItem("webphone-paired-device", JSON.stringify({ pairId: session.pairId, browserSecret: session.browserSecret, deviceName: status.deviceName, apiUrl: apiUrl.trim().replace(/\\/+$/, "") }));\n      onPaired(status.deviceName);
+      localStorage.setItem("webphone-paired-device", JSON.stringify({ pairId: session.pairId, browserSecret: session.browserSecret, deviceName: status.deviceName, apiUrl: apiUrl.trim().replace(/\/+$/, "") }));
+      onPaired(status.deviceName);
     } catch (e) { setError(e instanceof Error ? e.message : "Approval failed."); }
     finally { setBusy(false); }
   };
 
-  const disconnect = async () => {\n    if (!session) return;\n    setBusy(true); setError("");\n    try { await request("/api/pair/revoke", { pairId: session.pairId, browserSecret: session.browserSecret });\n      localStorage.removeItem("webphone-pair-session"); localStorage.removeItem("webphone-paired-device"); onPaired(""); onClose();\n    } catch (e) { setError(e instanceof Error ? e.message : "Could not revoke this device."); }\n    finally { setBusy(false); }\n  };\n\n  const copyCode = async () => {
+  const disconnect = async () => {
+    if (!session) return;
+    setBusy(true); setError("");
+    try { await request("/api/pair/revoke", { pairId: session.pairId, browserSecret: session.browserSecret });
+      localStorage.removeItem("webphone-pair-session"); localStorage.removeItem("webphone-paired-device"); onPaired(""); onClose();
+    } catch (e) { setError(e instanceof Error ? e.message : "Could not revoke this device."); }
+    finally { setBusy(false); }
+  };
+
+  const copyCode = async () => {
     if (!session) return;
     try { await navigator.clipboard.writeText(session.code); setCopied(true); window.setTimeout(() => setCopied(false), 1500); }
     catch { setError("Clipboard access was blocked. Select and copy the code manually."); }
