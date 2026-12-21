@@ -3,7 +3,9 @@ import { Monitor, Play, Square, Wifi, MousePointer2, ArrowLeft, Home, Layers, Be
 
 type SavedDevice = { pairId: string; browserSecret: string; apiUrl: string; deviceName: string };
 type PointerStart = { x: number; y: number; at: number; pointerId: number };
-type SharedFile = { id: string; name: string; mimeType: string; size: number; modified: number; directory: boolean };\ntype PhoneApp = { packageName: string; label: string };\ntype AppUsage = { packageName: string; label: string; foregroundMs: number; lastUsed: number };
+type SharedFile = { id: string; name: string; mimeType: string; size: number; modified: number; directory: boolean };
+type PhoneApp = { packageName: string; label: string };
+type AppUsage = { packageName: string; label: string; foregroundMs: number; lastUsed: number };
 export default function ScreenMirror() {
   const video = useRef<HTMLVideoElement>(null);
   const socket = useRef<WebSocket | null>(null);
@@ -17,7 +19,12 @@ export default function ScreenMirror() {
   const [controlReady, setControlReady] = useState(false);
   const [keyboardText, setKeyboardText] = useState("");
   const [notifications, setNotifications] = useState<Array<{id:string;app:string;title:string;text:string;postedAt:number}>>([]);
-  const [files, setFiles] = useState<SharedFile[]>([]);\n  const [apps, setApps] = useState<PhoneApp[]>([]);\n  const [appSearch, setAppSearch] = useState("");\n  const [appsStatus, setAppsStatus] = useState("Connect to load installed apps.");\n  const [usage, setUsage] = useState<AppUsage[]>([]);\n  const [usageStatus, setUsageStatus] = useState("Usage Access is optional. Enable it in Android settings to view the last 24 hours.");
+  const [files, setFiles] = useState<SharedFile[]>([]);
+  const [apps, setApps] = useState<PhoneApp[]>([]);
+  const [appSearch, setAppSearch] = useState("");
+  const [appsStatus, setAppsStatus] = useState("Connect to load installed apps.");
+  const [usage, setUsage] = useState<AppUsage[]>([]);
+  const [usageStatus, setUsageStatus] = useState("Usage Access is optional. Enable it in Android settings to view the last 24 hours.");
   const [folderStack, setFolderStack] = useState<Array<{ id: string | null; name: string }>>([{ id: null, name: "Shared folder" }]);
   const [fileStatus, setFileStatus] = useState("Connect and choose a shared folder on Android.");
   const [transferStatus, setTransferStatus] = useState("");
