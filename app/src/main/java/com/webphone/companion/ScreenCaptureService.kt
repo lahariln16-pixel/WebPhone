@@ -22,6 +22,7 @@ import java.util.concurrent.TimeUnit
 import java.nio.ByteBuffer
 import android.provider.DocumentsContract
 import android.util.Base64
+import java.io.ByteArrayOutputStream
 import org.json.JSONArray
 
 class ScreenCaptureService : Service() {
@@ -38,6 +39,11 @@ class ScreenCaptureService : Service() {
     private var stopped = false
     private val pendingRemoteIce = mutableListOf<IceCandidate>()
     private var controlChannel: DataChannel? = null
+    private var uploadRequestId: String? = null
+    private var uploadName = ""
+    private var uploadMimeType = "application/octet-stream"
+    private var uploadExpectedBytes = 0
+    private var uploadBuffer = ByteArrayOutputStream()
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -178,6 +184,18 @@ class ScreenCaptureService : Service() {
                 downloadSharedFile(command.optString("requestId"), command.optString("id"), command.optString("name"), command.optString("mimeType"))
                 return
             }
+            if (type == "file_upload_start") {
+                startFileUpload(command)
+                return
+            }
+            if (type == "file_upload_chunk") {
+                appendFileUpload(command)
+                return
+            }
+            if (type == "file_upload_finish") {
+                finishFileUpload(command.optString("requestId"))
+                return
+            }
             val accessibility = ControlAccessibilityService.activeInstance
             if (accessibility == null) {
                 broadcastStatus("Enable WebPhone remote control in Android Accessibility settings")
@@ -303,6 +321,70 @@ class ScreenCaptureService : Service() {
                     .put("error", e.message ?: "Download failed"))
             }
         }.start()
+    }
+
+
+    private fun startFileUpload(command: JSONObject) {
+        val requestId = command.optString("requestId")
+        val name = command.optString("name").trim()
+        val size = command.optLong("size", -1L)
+        if (requestId.isBlank() || name.isBlank() || name.length > 180 || size < 0 || size > 8L * 1024 * 1024) {
+            sendFileMessage(JSONObject().put("type", "file_transfer_error").put("requestId", requestId).put("error", "Invalid upload or file exceeds 8 MB."))
+            return
+        }
+        if (getSharedPreferences("MainActivity", MODE_PRIVATE).getString("sharedFolderUri", null).isNullOrBlank()) {
+            sendFileMessage(JSONObject().put("type", "file_transfer_error").put("requestId", requestId).put("error", "Choose a shared folder in Android first."))
+            return
+        }
+        uploadRequestId = requestId
+        uploadName = name.replace("/", "_").replace("\\", "_")
+        uploadMimeType = command.optString("mimeType", "application/octet-stream").take(120)
+        uploadExpectedBytes = size.toInt()
+        uploadBuffer = ByteArrayOutputStream(uploadExpectedBytes.coerceAtMost(8 * 1024 * 1024))
+        sendFileMessage(JSONObject().put("type", "file_upload_ready").put("requestId", requestId))
+    }
+
+    private fun appendFileUpload(command: JSONObject) {
+        val requestId = command.optString("requestId")
+        if (requestId != uploadRequestId) return
+        try {
+            val data = command.optString("data")
+            if (data.length > 4000) throw IllegalArgumentException("Upload chunk too large.")
+            val bytes = Base64.decode(data, Base64.DEFAULT)
+            if (uploadBuffer.size() + bytes.size > uploadExpectedBytes || uploadBuffer.size() + bytes.size > 8 * 1024 * 1024) {
+                throw IllegalArgumentException("Upload size exceeded.")
+            }
+            uploadBuffer.write(bytes)
+        } catch (e: Exception) {
+            uploadRequestId = null
+            uploadBuffer.reset()
+            sendFileMessage(JSONObject().put("type", "file_transfer_error").put("requestId", requestId).put("error", e.message ?: "Invalid upload data."))
+        }
+    }
+
+    private fun finishFileUpload(requestId: String) {
+        if (requestId.isBlank() || requestId != uploadRequestId) return
+        try {
+            val bytes = uploadBuffer.toByteArray()
+            if (bytes.size != uploadExpectedBytes) throw IllegalStateException("Upload was incomplete. Please retry.")
+            val raw = getSharedPreferences("MainActivity", MODE_PRIVATE).getString("sharedFolderUri", null)
+                ?: throw IllegalStateException("Shared folder access was removed.")
+            val treeUri = android.net.Uri.parse(raw)
+            val rootId = DocumentsContract.getTreeDocumentId(treeUri)
+            val rootUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, rootId)
+            val safeName = uploadName
+            val target = DocumentsContract.createDocument(contentResolver, rootUri, uploadMimeType, safeName)
+                ?: throw IllegalStateException("Could not create the file in the shared folder.")
+            contentResolver.openOutputStream(target, "w")?.use { it.write(bytes) }
+                ?: throw IllegalStateException("Could not write the uploaded file.")
+            sendFileMessage(JSONObject().put("type", "file_upload_complete").put("requestId", requestId).put("name", safeName))
+        } catch (e: Exception) {
+            sendFileMessage(JSONObject().put("type", "file_transfer_error").put("requestId", requestId).put("error", e.message ?: "Upload failed"))
+        } finally {
+            uploadRequestId = null
+            uploadBuffer.reset()
+            uploadExpectedBytes = 0
+        }
     }
 
     private fun handleSignal(message: JSONObject) {

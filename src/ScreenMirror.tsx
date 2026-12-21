@@ -101,6 +101,11 @@ export default function ScreenMirror() {
                   } else setTransferStatus("Download incomplete. Please retry.");
                   downloadRef.current = null;
                   refreshFiles();
+                } else if (message.type === "file_upload_ready") {
+                  setTransferStatus("Phone is ready to receive the upload.");
+                } else if (message.type === "file_upload_complete") {
+                  setTransferStatus("Uploaded " + (message as {name?:string}).name);
+                  refreshFiles();
                 } else if (message.type === "file_transfer_error") {
                   setTransferStatus(message.error || "File transfer failed.");
                   downloadRef.current = null;
@@ -177,6 +182,34 @@ export default function ScreenMirror() {
     downloadRef.current = { id: requestId, name: file.name, mimeType: file.mimeType, size: file.size, parts: [], received: 0 };
     setTransferStatus("Requesting " + file.name + "…");
     sendGesture({ type: "file_download", requestId, id: file.id, name: file.name, mimeType: file.mimeType });
+  };
+
+  const uploadFile = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file || !controlReady) return;
+    if (file.size > 8 * 1024 * 1024) { setTransferStatus("Files are limited to 8 MB per transfer."); return; }
+    const requestId = crypto.randomUUID();
+    try {
+      setTransferStatus("Preparing " + file.name + "…");
+      sendGesture({ type: "file_upload_start", requestId, name: file.name, mimeType: file.type || "application/octet-stream", size: file.size });
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const chunkSize = 1800;
+      for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+        while (control.current?.readyState === "open" && control.current.bufferedAmount > 256 * 1024) {
+          await new Promise(resolve => setTimeout(resolve, 15));
+        }
+        if (control.current?.readyState !== "open") throw new Error("Connection closed during upload.");
+        let binary = "";
+        for (const byte of bytes.subarray(offset, Math.min(offset + chunkSize, bytes.length))) binary += String.fromCharCode(byte);
+        sendGesture({ type: "file_upload_chunk", requestId, data: btoa(binary) });
+        setTransferStatus("Uploading " + file.name + " · " + Math.min(99, Math.round((offset + chunkSize) / Math.max(1, bytes.length) * 100)) + "%");
+      }
+      sendGesture({ type: "file_upload_finish", requestId });
+      setTransferStatus("Finishing upload…");
+    } catch (e) {
+      setTransferStatus(e instanceof Error ? e.message : "Upload failed.");
+    }
   };
 
   const formatSize = (size: number) => {
@@ -257,8 +290,12 @@ export default function ScreenMirror() {
           <span className="phone-file-size">{file.directory ? "—" : formatSize(file.size)}</span>
           {!file.directory && <button type="button" className="phone-file-download" disabled={!controlReady || file.size > 8 * 1024 * 1024} onClick={() => downloadFile(file)}>Download</button>}
         </div>)}</div>}
+      <div className="phone-file-upload">
+        <label htmlFor="webphone-upload">Upload from laptop</label>
+        <input id="webphone-upload" type="file" onChange={uploadFile} disabled={!controlReady}/>
+      </div>
       {transferStatus && <p className="phone-transfer-status" role="status">{transferStatus}</p>}
-      <small className="phone-files-note">Downloads are limited to 8 MB per file and only use the folder you explicitly shared on Android.</small>
+      <small className="phone-files-note">Uploads and downloads are limited to 8 MB per file and only use the folder you explicitly shared on Android.</small>
     </section>
     <div className="mirror-tip">1. Connect viewer here. 2. Start screen sharing on Android and approve the system prompt. 3. Enable WebPhone remote control in Android Accessibility settings. 4. Tap, swipe, or focus a non-password text field and send text.</div>
   </section>;
