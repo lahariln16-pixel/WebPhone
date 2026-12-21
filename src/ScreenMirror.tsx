@@ -224,6 +224,7 @@ export default function ScreenMirror() {
         while (control.current?.readyState === "open" && control.current.bufferedAmount > 256 * 1024) {
           await new Promise(resolve => setTimeout(resolve, 15));
         }
+        if (uploadRequestRef.current !== requestId) throw new Error("Upload cancelled.");
         if (control.current?.readyState !== "open") throw new Error("Connection closed during upload.");
         let binary = "";
         for (const byte of bytes.subarray(offset, Math.min(offset + chunkSize, bytes.length))) binary += String.fromCharCode(byte);
