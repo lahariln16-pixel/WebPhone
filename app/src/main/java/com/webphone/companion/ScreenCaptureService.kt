@@ -19,6 +19,7 @@ import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import org.webrtc.*
 import java.util.concurrent.TimeUnit
+import java.nio.ByteBuffer
 
 class ScreenCaptureService : Service() {
     private val main = Handler(Looper.getMainLooper())
@@ -33,6 +34,7 @@ class ScreenCaptureService : Service() {
     private var egl: EglBase? = null
     private var stopped = false
     private val pendingRemoteIce = mutableListOf<IceCandidate>()
+    private var controlChannel: DataChannel? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -133,6 +135,18 @@ class ScreenCaptureService : Service() {
         })
         if (peer == null) { broadcastError("Could not create WebRTC peer"); return }
         peer?.addTrack(videoTrack!!, listOf("webphone-screen"))
+        controlChannel = peer?.createDataChannel("webphone-control", DataChannel.Init())?.also { channel ->
+            channel.registerObserver(object : DataChannel.Observer {
+                override fun onBufferedAmountChange(previousAmount: Long) {}
+                override fun onStateChange() { broadcastStatus("Remote control: " + channel.state().name.lowercase()) }
+                override fun onMessage(buffer: DataChannel.Buffer) {
+                    if (buffer.binary || buffer.data.remaining() > 2048) return
+                    val bytes = ByteArray(buffer.data.remaining())
+                    buffer.data.get(bytes)
+                    main.post { handleControlCommand(String(bytes, Charsets.UTF_8)) }
+                }
+            })
+        }
         peer?.createOffer(object : SdpObserver {
             override fun onCreateSuccess(description: SessionDescription) {
                 peer?.setLocalDescription(object : SdpObserver {
@@ -146,6 +160,41 @@ class ScreenCaptureService : Service() {
             override fun onCreateFailure(error: String) { broadcastError(error) }
             override fun onSetFailure(error: String) { broadcastError(error) }
         }, MediaConstraints())
+    }
+
+    private fun handleControlCommand(raw: String) {
+        if (stopped) return
+        try {
+            val command = JSONObject(raw)
+            val type = command.optString("type")
+            val accessibility = ControlAccessibilityService.activeInstance
+            if (accessibility == null) {
+                broadcastStatus("Enable WebPhone remote control in Android Accessibility settings")
+                return
+            }
+            val width = resources.displayMetrics.widthPixels.toFloat()
+            val height = resources.displayMetrics.heightPixels.toFloat()
+            fun coordinate(key: String, limit: Float): Float? {
+                val value = command.optDouble(key, Double.NaN)
+                if (!value.isFinite() || value < 0.0 || value > 1.0) return null
+                return (value.toFloat() * limit).coerceIn(0f, limit - 1f)
+            }
+            val x = coordinate("x", width) ?: return
+            val y = coordinate("y", height) ?: return
+            val accepted = when (type) {
+                "tap" -> accessibility.performTap(x, y)
+                "swipe" -> {
+                    val x2 = coordinate("x2", width) ?: return
+                    val y2 = coordinate("y2", height) ?: return
+                    val duration = command.optLong("durationMs", 350L).coerceIn(120L, 1200L)
+                    accessibility.performSwipe(x, y, x2, y2, duration)
+                }
+                else -> false
+            }
+            if (!accepted) broadcastStatus("Remote gesture was not accepted")
+        } catch (_: Exception) {
+            broadcastStatus("Invalid remote-control command ignored")
+        }
     }
 
     private fun handleSignal(message: JSONObject) {
@@ -187,6 +236,8 @@ class ScreenCaptureService : Service() {
         try { socket?.send(JSONObject().put("type", "hangup").toString()); socket?.close(1000, "Screen sharing stopped") } catch (_: Exception) {}
         try { capturer?.stopCapture() } catch (_: Exception) {}
         try { capturer?.dispose() } catch (_: Exception) {}
+        controlChannel?.unregisterObserver(); controlChannel?.close(); controlChannel?.dispose()
+        controlChannel = null
         videoTrack?.dispose(); videoSource?.dispose(); peer?.close(); peer?.dispose()
         textureHelper?.dispose(); factory?.dispose(); egl?.release()
         socket = null; capturer = null; videoTrack = null; videoSource = null; peer = null; textureHelper = null; factory = null; egl = null
