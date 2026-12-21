@@ -6,6 +6,8 @@ import android.app.NotificationManager
 import android.app.AppOpsManager
 import android.app.usage.UsageStatsManager
 import android.os.Process
+import android.os.BatteryManager
+import android.os.StatFs
 import android.app.Service
 import android.content.Intent
 import android.content.BroadcastReceiver
@@ -201,6 +203,7 @@ class ScreenCaptureService : Service() {
         try {
             val command = JSONObject(raw)
             val type = command.optString("type")
+            if (type == "device_status") { sendDeviceStatus(command.optString("requestId")); return }
             if (type == "apps_list") { sendInstalledApps(command.optString("requestId")); return }
             if (type == "app_launch") { launchInstalledApp(command.optString("requestId"), command.optString("packageName")); return }
             if (type == "usage_stats") { sendUsageStats(command.optString("requestId")); return }
@@ -270,6 +273,46 @@ class ScreenCaptureService : Service() {
         }
     }
 
+
+    private fun sendDeviceStatus(requestId: String) {
+        try {
+            val batteryIntent = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+                ?: throw IllegalStateException("Battery information is unavailable.")
+            val level = batteryIntent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+            val scale = batteryIntent.getIntExtra(BatteryManager.EXTRA_SCALE, 100).coerceAtLeast(1)
+            val percent = if (level >= 0) (level * 100 / scale).coerceIn(0, 100) else -1
+            val status = when (batteryIntent.getIntExtra(BatteryManager.EXTRA_STATUS, -1)) {
+                BatteryManager.BATTERY_STATUS_CHARGING -> "Charging"
+                BatteryManager.BATTERY_STATUS_FULL -> "Full"
+                BatteryManager.BATTERY_STATUS_DISCHARGING -> "Discharging"
+                BatteryManager.BATTERY_STATUS_NOT_CHARGING -> "Not charging"
+                else -> "Unknown"
+            }
+            val health = when (batteryIntent.getIntExtra(BatteryManager.EXTRA_HEALTH, -1)) {
+                BatteryManager.BATTERY_HEALTH_GOOD -> "Good"
+                BatteryManager.BATTERY_HEALTH_OVERHEAT -> "Overheating"
+                BatteryManager.BATTERY_HEALTH_DEAD -> "Dead"
+                BatteryManager.BATTERY_HEALTH_OVER_VOLTAGE -> "Over voltage"
+                BatteryManager.BATTERY_HEALTH_COLD -> "Cold"
+                else -> "Unknown"
+            }
+            val temperature = batteryIntent.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, -1)
+            val voltage = batteryIntent.getIntExtra(BatteryManager.EXTRA_VOLTAGE, -1)
+            val storage = StatFs(filesDir.absolutePath)
+            val result = JSONObject()
+                .put("type", "device_status_result").put("requestId", requestId)
+                .put("manufacturer", Build.MANUFACTURER).put("model", Build.MODEL)
+                .put("androidVersion", Build.VERSION.RELEASE).put("batteryPercent", percent)
+                .put("batteryStatus", status).put("batteryHealth", health)
+                .put("temperatureC", if (temperature >= 0) temperature / 10.0 else JSONObject.NULL)
+                .put("voltageMv", if (voltage >= 0) voltage else JSONObject.NULL)
+                .put("storageFreeBytes", storage.availableBytes).put("storageTotalBytes", storage.totalBytes)
+            sendFileMessage(result)
+        } catch (e: Exception) {
+            sendFileMessage(JSONObject().put("type", "device_status_error").put("requestId", requestId)
+                .put("error", e.message ?: "Could not read device status"))
+        }
+    }
 
     private fun launcherApps(): List<android.content.pm.ResolveInfo> {
         val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
