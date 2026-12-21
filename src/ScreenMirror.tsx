@@ -10,11 +10,14 @@ export default function ScreenMirror() {
   const [error, setError] = useState("");
   const [connected, setConnected] = useState(false);
   const [listening, setListening] = useState(false);
+  const pendingIce = useRef<RTCIceCandidateInit[]>([]);
+  const remoteReady = useRef(false);
 
   const stop = () => {
     if (socket.current?.readyState === WebSocket.OPEN) socket.current.send(JSON.stringify({ type: "hangup" }));
     socket.current?.close();
     peer.current?.close();
+    pendingIce.current = []; remoteReady.current = false;
     if (video.current) video.current.srcObject = null;
     socket.current = null; peer.current = null;
     setConnected(false); setListening(false); setStatus("Disconnected");
@@ -59,14 +62,20 @@ export default function ScreenMirror() {
             if (pc.connectionState === "failed" || pc.connectionState === "disconnected") setStatus("Media connection interrupted");
           };
           await pc.setRemoteDescription({ type: "offer", sdp: message.sdp });
+          remoteReady.current = true;
+          for (const candidate of pendingIce.current) await pc.addIceCandidate(candidate);
+          pendingIce.current = [];
           const answer = await pc.createAnswer();
           await pc.setLocalDescription(answer);
           ws.send(JSON.stringify({ type: "answer", sdp: answer.sdp }));
           setStatus("Negotiating live video…");
-        } else if (message.type === "ice" && message.candidate && peer.current) {
-          await peer.current.addIceCandidate({ candidate: message.candidate, sdpMid: message.sdpMid, sdpMLineIndex: message.sdpMLineIndex });
+        } else if (message.type === "ice" && message.candidate) {
+          const candidate = { candidate: message.candidate, sdpMid: message.sdpMid, sdpMLineIndex: message.sdpMLineIndex };
+          if (peer.current && remoteReady.current) await peer.current.addIceCandidate(candidate);
+          else pendingIce.current.push(candidate);
         } else if (message.type === "hangup") {
           peer.current?.close(); peer.current = null;
+          pendingIce.current = []; remoteReady.current = false;
           if (video.current) video.current.srcObject = null;
           setConnected(false); setStatus("Phone stopped screen sharing");
         }
