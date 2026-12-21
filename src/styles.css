@@ -60,3 +60,5 @@
 .phone-folder-breadcrumbs button:disabled{color:var(--text);cursor:default}
 .phone-folder-open{font-weight:700}
 .phone-folder-open:disabled{opacity:.5;cursor:default}
+
+.phone-clipboard{margin-top:18px;padding:16px;border:1px solid #2c414f;border-radius:9px;background:#0a121b}.phone-clipboard>textarea{display:block;width:100%;min-height:76px;box-sizing:border-box;margin:12px 0 8px;padding:10px;border:1px solid #314452;border-radius:7px;background:#080f17;color:#e8f0f7;font:11px 'DM Sans';resize:vertical}.phone-clipboard>button,.phone-clipboard-received button{border:1px solid #39746f;border-radius:7px;background:#173b39;color:#b8eee3;padding:8px 12px;font-size:10px}.phone-clipboard>button:disabled{opacity:.4}.phone-clipboard-received{margin-top:14px;padding-top:12px;border-top:1px solid var(--line)}.phone-clipboard-received label{font:9px 'DM Mono';letter-spacing:1.1px;color:#8da5b7}.phone-clipboard-received p{font-size:10px;color:#aab8c7;white-space:pre-wrap;overflow-wrap:anywhere;max-height:150px;overflow:auto}

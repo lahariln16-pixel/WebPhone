@@ -5,6 +5,10 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
 import android.content.Intent
+import android.content.BroadcastReceiver
+import android.content.IntentFilter
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.pm.ServiceInfo
 import android.media.projection.MediaProjection
 import android.os.Build
@@ -44,6 +48,12 @@ class ScreenCaptureService : Service() {
     private var uploadMimeType = "application/octet-stream"
     private var uploadExpectedBytes = 0
     private var uploadBuffer = ByteArrayOutputStream()
+    private val clipboardReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: android.content.Context?, intent: Intent?) {
+            val value = intent?.getStringExtra(EXTRA_CLIPBOARD_TEXT).orEmpty().take(10000)
+            if (value.isNotEmpty()) sendFileMessage(JSONObject().put("type", "phone_clipboard").put("text", value))
+        }
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -176,6 +186,15 @@ class ScreenCaptureService : Service() {
         try {
             val command = JSONObject(raw)
             val type = command.optString("type")
+            if (type == "clipboard_set") {
+                val value = command.optString("text").take(10000)
+                if (value.isNotEmpty()) {
+                    val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+                    clipboard.setPrimaryClip(ClipData.newPlainText("WebPhone", value))
+                    sendFileMessage(JSONObject().put("type", "clipboard_set_complete"))
+                }
+                return
+            }
             if (type == "files_list") {
                 sendSharedFolderListing(command.optString("requestId"), command.optString("documentId"))
                 return
@@ -464,6 +483,8 @@ class ScreenCaptureService : Service() {
 
     companion object {
         const val ACTION_STOP = "com.webphone.companion.STOP_CAPTURE"
+        const val ACTION_SHARE_CLIPBOARD = "com.webphone.companion.SHARE_CLIPBOARD"
+        const val EXTRA_CLIPBOARD_TEXT = "clipboard_text"
         const val ACTION_STATE = "com.webphone.companion.CAPTURE_STATE"
         const val EXTRA_ACTIVE = "active"
         const val EXTRA_STATUS = "status"
