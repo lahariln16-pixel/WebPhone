@@ -17,6 +17,7 @@ export default function ScreenMirror() {
   const [controlReady, setControlReady] = useState(false);
   const [keyboardText, setKeyboardText] = useState("");
   const [files, setFiles] = useState<SharedFile[]>([]);
+  const [folderStack, setFolderStack] = useState<Array<{ id: string | null; name: string }>>([{ id: null, name: "Shared folder" }]);
   const [fileStatus, setFileStatus] = useState("Connect and choose a shared folder on Android.");
   const [transferStatus, setTransferStatus] = useState("");
   const downloadRef = useRef<{ id: string; name: string; mimeType: string; size: number; parts: Uint8Array[]; received: number } | null>(null);
@@ -172,7 +173,24 @@ export default function ScreenMirror() {
     if (control.current?.readyState !== "open") { setFileStatus("Connect the phone live session first."); return; }
     setFiles([]);
     setFileStatus("Reading shared folder…");
-    sendGesture({ type: "files_list", requestId: crypto.randomUUID() });
+    sendGesture({ type: "files_list", requestId: crypto.randomUUID(), documentId: folderStack[folderStack.length - 1]?.id ?? "" });
+  };
+
+  const openFolder = (file: SharedFile) => {
+    if (!file.directory || !controlReady) return;
+    setFolderStack(current => [...current, { id: file.id, name: file.name }]);
+    setFiles([]);
+    setFileStatus("Opening " + file.name + "…");
+    sendGesture({ type: "files_list", requestId: crypto.randomUUID(), documentId: file.id });
+  };
+
+  const goUpFolder = () => {
+    if (folderStack.length <= 1 || !controlReady) return;
+    const next = folderStack.slice(0, -1);
+    setFolderStack(next);
+    setFiles([]);
+    setFileStatus("Opening " + next[next.length - 1].name + "…");
+    sendGesture({ type: "files_list", requestId: crypto.randomUUID(), documentId: next[next.length - 1].id ?? "" });
   };
 
   const downloadFile = (file: SharedFile) => {
@@ -281,12 +299,30 @@ export default function ScreenMirror() {
     <section className="phone-files">
       <div className="phone-files-heading">
         <div><label>PHONE STORAGE</label><p>{fileStatus}</p></div>
-        <button type="button" onClick={refreshFiles} disabled={!controlReady}>Refresh folder</button>
+        <div className="phone-files-actions">
+          {folderStack.length > 1 && <button type="button" onClick={goUpFolder} disabled={!controlReady}>Up one level</button>}
+          <button type="button" onClick={refreshFiles} disabled={!controlReady}>Refresh folder</button>
+        </div>
       </div>
-      {files.length === 0 ? <div className="phone-files-empty">No files to display yet. Choose a folder in the Android companion, then refresh.</div> :
+      <div className="phone-folder-breadcrumbs" aria-label="Folder path">
+        {folderStack.map((folder, index) => <span key={(folder.id ?? "root") + "-" + index}>
+          {index > 0 && <b>/</b>}
+          <button type="button" disabled={!controlReady || index === folderStack.length - 1} onClick={() => {
+            const next = folderStack.slice(0, index + 1);
+            setFolderStack(next);
+            setFiles([]);
+            setFileStatus("Opening " + folder.name + "…");
+            sendGesture({ type: "files_list", requestId: crypto.randomUUID(), documentId: folder.id ?? "" });
+          }}>{folder.name}</button>
+        </span>)}
+      </div>
+      {files.length === 0 ? <div className="phone-files-empty">This folder is empty, or no shared folder is available yet.</div> :
         <div className="phone-files-list">{files.map((file) => <div className="phone-file-row" key={file.id}>
           <span className="phone-file-icon">{file.directory ? "▰" : "▤"}</span>
-          <span className="phone-file-name"><b>{file.name}</b><small>{file.directory ? "Folder" : file.mimeType}</small></span>
+          <span className="phone-file-name">
+            {file.directory ? <button type="button" className="phone-folder-open" disabled={!controlReady} onClick={() => openFolder(file)}>{file.name}</button> : <b>{file.name}</b>}
+            <small>{file.directory ? "Folder · open" : file.mimeType}</small>
+          </span>
           <span className="phone-file-size">{file.directory ? "—" : formatSize(file.size)}</span>
           {!file.directory && <button type="button" className="phone-file-download" disabled={!controlReady || file.size > 8 * 1024 * 1024} onClick={() => downloadFile(file)}>Download</button>}
         </div>)}</div>}
