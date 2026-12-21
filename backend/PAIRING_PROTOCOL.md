@@ -8,3 +8,12 @@
 6. The dashboard can revoke with `POST /api/pair/revoke`. Revocation invalidates the credential. A future explicit reconnect starts a fresh pairing code.
 
 The dashboard's browser secret is currently stored in localStorage as a prototype convenience. Before production, add authenticated workspace accounts, rate limiting/abuse controls, audit logging, and a stronger browser session strategy. A trusted pairing is not itself permission to access Android features: each feature must request the relevant Android permission/consent separately.
+
+## Authenticated WebRTC signaling channel
+
+- After a device is paired, either endpoint can open `GET /api/stream?pairId=...&role=browser|device&credential=...` as a WebSocket upgrade.
+- The Worker routes the connection to that pairing's Durable Object. The Durable Object validates the browser secret or device credential against the stored SHA-256 hash before accepting the socket.
+- Only `offer`, `answer`, `ice`, and `hangup` JSON messages are relayed to the opposite role. Messages are limited to 64 KiB; unsupported message types and malformed payloads are rejected.
+- The signaling relay carries negotiation data only. Screen pixels travel peer-to-peer over the WebRTC media connection, not through the Worker. A working media stream still requires WebRTC peers, ICE candidate exchange, and suitable STUN/TURN configuration.
+- This milestone exposes the authenticated signaling transport. It does not yet implement the Android WebRTC peer or the dashboard video receiver.
+- Credentials currently travel in the WebSocket URL over TLS. Before production, replace this with short-lived, single-use signaling tickets to reduce exposure in request logs.
