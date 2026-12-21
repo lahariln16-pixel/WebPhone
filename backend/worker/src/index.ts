@@ -6,7 +6,7 @@ interface Env {
   ALLOWED_ORIGINS?: string;
 }
 type PairState = "waiting" | "paired" | "revoked";
-interface PairRecord {
+interface PairRecord { [key: string]: string | number | null;
   id: number; code_hash: string; browser_hash: string; device_name: string | null;
   device_token_hash: string | null; state: PairState; expires_at: number;
 }
@@ -91,7 +91,7 @@ export class PairingSession extends DurableObject<Env> {
     if (row.state === "waiting" && row.expires_at < Date.now()) return { error:"pairing_expired" };
     return { state:row.state, deviceName:row.device_name, expiresAt:row.expires_at };
   }
-  async connect(token: string) {
+  async authenticateDevice(token: string) {
     const row = this.ctx.storage.sql.exec<PairRecord>("SELECT * FROM pairing WHERE id=1").toArray()[0];
     if (!row || row.state !== "paired" || !row.device_token_hash || !equal(row.device_token_hash,await hash(token))) return { error:"device_revoked_or_invalid" };
     return { connected:true, deviceName:row.device_name };
@@ -135,7 +135,7 @@ export default {
       if (path === "/api/device/connect") {
         const token=str(b,"deviceToken",128), pairId=str(b,"pairId",64);
         if (!token || !pairId || !/^[a-f0-9]{32}$/.test(pairId)) return json({error:"invalid_device_credentials"},400,headers);
-        const result=await env.PAIRINGS.getByName(pairId).connect(token);
+        const result=await env.PAIRINGS.getByName(pairId).authenticateDevice(token);
         return "error" in result ? json(result,401,headers) : json(result,200,headers);
       }
       const pairId=str(b,"pairId",64), secret=str(b,"browserSecret",128);
