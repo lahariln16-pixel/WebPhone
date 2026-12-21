@@ -105,7 +105,7 @@ export class PairingSession extends DurableObject<Env> {
     );
   }
 
-  claim(codeHash: string, deviceName: string): { claimSecret: string } | { error: string } {
+  async claim(codeHash: string, deviceName: string): Promise<{ claimSecret: string } | { error: string }> {
     const row = this.ctx.storage.sql.exec<PairRecord>("SELECT * FROM pairing WHERE id = 1").toArray()[0];
     if (!row || Date.now() > row.expires_at) return { error: "pairing_expired" };
     if (row.state !== "waiting") return { error: "pairing_unavailable" };
@@ -118,7 +118,7 @@ export class PairingSession extends DurableObject<Env> {
     this.ctx.storage.sql.exec(
       "UPDATE pairing SET claim_hash = ?, device_name = ?, state = 'claimed' WHERE id = 1",
       // The caller hashes this secret before storing it.
-      claimSecret, deviceName,
+      await sha256(claimSecret), deviceName,
     );
     return { claimSecret };
   }
@@ -144,7 +144,7 @@ export class PairingSession extends DurableObject<Env> {
 
   complete(claimSecret: string): { deviceToken: string } | { error: string } {
     const row = this.ctx.storage.sql.exec<PairRecord>("SELECT * FROM pairing WHERE id = 1").toArray()[0];
-    if (!row || !row.claim_hash || !safeEqual(row.claim_hash, claimSecret)) return { error: "unauthorized" };
+    if (!row || !row.claim_hash || !safeEqual(row.claim_hash, await sha256(claimSecret))) return { error: "unauthorized" };
     if (Date.now() > row.expires_at) return { error: "pairing_expired" };
     if (row.state !== "approved" || !row.device_token) return { error: "approval_pending" };
     return { deviceToken: row.device_token };
@@ -181,7 +181,7 @@ export default {
         const code = requiredString(body, "code", 8);
         const deviceName = requiredString(body, "deviceName", 80);
         if (!code || !/^\d{8}$/.test(code) || !deviceName) return json({ error: "invalid_claim" }, 400, headers);
-        const result = session.claim(await sha256(code), deviceName);
+        const result = await session.claim(await sha256(code), deviceName);
         if ("error" in result) return json({ error: result.error }, 400, headers);
         return json(result, 200, headers);
       }
