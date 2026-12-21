@@ -3,6 +3,8 @@ package com.webphone.companion
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.provider.Settings
 import android.media.projection.MediaProjectionManager
 import android.graphics.Color
@@ -167,6 +169,15 @@ class MainActivity : Activity() {
                 toast("Screen capture approved. Open Screen mirror on your laptop first.")
             } else toast("Screen sharing was not started.")
         }
+    }
+
+    private fun sharePhoneClipboard() {
+        val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        val clip = clipboard.primaryClip
+        if (clip == null || clip.itemCount == 0) { toast("Phone clipboard is empty."); return }
+        val value = clip.getItemAt(0).coerceToText(this).toString().take(10000)
+        sendBroadcast(Intent(ScreenCaptureService.ACTION_SHARE_CLIPBOARD).setPackage(packageName).putExtra(ScreenCaptureService.EXTRA_CLIPBOARD_TEXT, value))
+        toast("Clipboard shared with the active WebPhone browser session, if connected.")
     }
 
     private fun clearSharedFolder() {
