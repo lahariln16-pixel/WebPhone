@@ -44,6 +44,7 @@ class ScreenCaptureService : Service() {
     private var uploadMimeType = "application/octet-stream"
     private var uploadExpectedBytes = 0
     private var uploadBuffer = ByteArrayOutputStream()
+    @Volatile private var activeDownloadRequestId: String? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -184,6 +185,10 @@ class ScreenCaptureService : Service() {
                 downloadSharedFile(command.optString("requestId"), command.optString("id"), command.optString("name"), command.optString("mimeType"))
                 return
             }
+            if (type == "file_cancel") {
+                cancelFileTransfer(command.optString("requestId"))
+                return
+            }
             if (type == "file_upload_start") {
                 startFileUpload(command)
                 return
@@ -301,7 +306,8 @@ class ScreenCaptureService : Service() {
 
 
     private fun downloadSharedFile(requestId: String, documentId: String, name: String, mimeType: String) {
-        if (requestId.isBlank() || documentId.isBlank()) return
+        if (requestId.isBlank() || documentId.isBlank() || activeDownloadRequestId != null) return
+        activeDownloadRequestId = requestId
         Thread {
             try {
                 val raw = getSharedPreferences("MainActivity", MODE_PRIVATE).getString("sharedFolderUri", null)
@@ -327,7 +333,7 @@ class ScreenCaptureService : Service() {
                     .put("name", name.take(180)).put("mimeType", mimeType).put("size", bytes.size))
                 var offset = 0
                 var index = 0
-                while (offset < bytes.size && !stopped) {
+                while (offset < bytes.size && !stopped && activeDownloadRequestId == requestId) {
                     val end = minOf(offset + 1800, bytes.size)
                     val data = Base64.encodeToString(bytes.copyOfRange(offset, end), Base64.NO_WRAP)
                     while (!stopped && (controlChannel?.bufferedAmount() ?: 0L) > 256 * 1024) Thread.sleep(10)
@@ -335,12 +341,25 @@ class ScreenCaptureService : Service() {
                             .put("index", index++).put("data", data))) throw IllegalStateException("Transfer channel closed.")
                     offset = end
                 }
-                if (!stopped) sendFileMessage(JSONObject().put("type", "file_download_end").put("requestId", requestId))
+                if (!stopped && activeDownloadRequestId == requestId) sendFileMessage(JSONObject().put("type", "file_download_end").put("requestId", requestId))
             } catch (e: Exception) {
                 sendFileMessage(JSONObject().put("type", "file_transfer_error").put("requestId", requestId)
                     .put("error", e.message ?: "Download failed"))
+            } finally {
+                if (activeDownloadRequestId == requestId) activeDownloadRequestId = null
             }
         }.start()
+    }
+
+    private fun cancelFileTransfer(requestId: String) {
+        if (requestId.isBlank()) return
+        if (activeDownloadRequestId == requestId) activeDownloadRequestId = null
+        if (uploadRequestId == requestId) {
+            uploadRequestId = null
+            uploadBuffer.reset()
+            uploadExpectedBytes = 0
+        }
+        sendFileMessage(JSONObject().put("type", "file_transfer_cancelled").put("requestId", requestId))
     }
 
 
