@@ -4,15 +4,13 @@
   "main": "src/index.ts",
   "compatibility_date": "2026-12-21",
   "observability": { "enabled": true },
-  "durable_objects": {
-    "bindings": [
-      { "name": "PAIRINGS", "class_name": "PairingSession" }
-    ]
-  },
+  "durable_objects": { "bindings": [
+    { "name": "PAIRINGS", "class_name": "PairingSession" },
+    { "name": "PAIRING_INDEX", "class_name": "PairingDirectory" }
+  ]},
   "migrations": [
-    { "tag": "v1", "new_sqlite_classes": ["PairingSession"] }
+    { "tag": "v1", "new_sqlite_classes": ["PairingSession"] },
+    { "tag": "v2", "new_sqlite_classes": ["PairingDirectory"] }
   ],
-  "vars": {
-    "ALLOWED_ORIGINS": "http://localhost:5173"
-  }
+  "vars": { "ALLOWED_ORIGINS": "http://localhost:5173" }
 }
