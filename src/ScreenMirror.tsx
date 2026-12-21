@@ -21,6 +21,8 @@ export default function ScreenMirror() {
   const [fileStatus, setFileStatus] = useState("Connect and choose a shared folder on Android.");
   const [transferStatus, setTransferStatus] = useState("");
   const downloadRef = useRef<{ id: string; name: string; mimeType: string; size: number; parts: Uint8Array[]; received: number } | null>(null);
+  const uploadRequestRef = useRef<string | null>(null);
+  const [transferBusy, setTransferBusy] = useState(false);
   const pendingIce = useRef<RTCIceCandidateInit[]>([]);
   const remoteReady = useRef(false);
 
@@ -81,7 +83,7 @@ export default function ScreenMirror() {
                   const start = message as typeof message & { name: string; mimeType: string; size: number };
                   if (start.size < 0 || start.size > 8 * 1024 * 1024) throw new Error("File exceeds the 8 MB transfer limit.");
                   downloadRef.current = { id: start.requestId || "", name: start.name, mimeType: start.mimeType, size: start.size, parts: [], received: 0 };
-                  setTransferStatus("Downloading " + start.name + "…");
+                  setTransferBusy(true); setTransferStatus("Downloading " + start.name + " · 0%");
                 } else if (message.type === "file_download_chunk") {
                   const part = downloadRef.current;
                   const data = (message as { data?: string }).data;
@@ -100,16 +102,19 @@ export default function ScreenMirror() {
                     setTimeout(() => URL.revokeObjectURL(url), 30000);
                     setTransferStatus("Downloaded " + part.name);
                   } else setTransferStatus("Download incomplete. Please retry.");
-                  downloadRef.current = null;
+                  downloadRef.current = null; setTransferBusy(false);
                   refreshFiles();
                 } else if (message.type === "file_upload_ready") {
                   setTransferStatus("Phone is ready to receive the upload.");
                 } else if (message.type === "file_upload_complete") {
                   setTransferStatus("Uploaded " + (message as {name?:string}).name);
-                  refreshFiles();
+                  uploadRequestRef.current = null; setTransferBusy(false); refreshFiles();
                 } else if (message.type === "file_transfer_error") {
                   setTransferStatus(message.error || "File transfer failed.");
-                  downloadRef.current = null;
+                  downloadRef.current = null; uploadRequestRef.current = null; setTransferBusy(false);
+                } else if (message.type === "file_transfer_cancelled") {
+                  downloadRef.current = null; uploadRequestRef.current = null; setTransferBusy(false);
+                  setTransferStatus("Transfer cancelled.");
                 }
               } catch { setFileStatus("Received an unreadable file response."); }
             };
@@ -197,17 +202,19 @@ export default function ScreenMirror() {
     if (!controlReady || file.directory) return;
     if (file.size > 8 * 1024 * 1024) { setTransferStatus("Files are limited to 8 MB per transfer."); return; }
     const requestId = crypto.randomUUID();
+    if (transferBusy) return;
     downloadRef.current = { id: requestId, name: file.name, mimeType: file.mimeType, size: file.size, parts: [], received: 0 };
-    setTransferStatus("Requesting " + file.name + "…");
+    setTransferBusy(true); setTransferStatus("Requesting " + file.name + "…");
     sendGesture({ type: "file_download", requestId, id: file.id, name: file.name, mimeType: file.mimeType });
   };
 
   const uploadFile = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     event.target.value = "";
-    if (!file || !controlReady) return;
+    if (!file || !controlReady || transferBusy) return;
     if (file.size > 8 * 1024 * 1024) { setTransferStatus("Files are limited to 8 MB per transfer."); return; }
     const requestId = crypto.randomUUID();
+    uploadRequestRef.current = requestId; setTransferBusy(true);
     try {
       setTransferStatus("Preparing " + file.name + "…");
       sendGesture({ type: "file_upload_start", requestId, name: file.name, mimeType: file.type || "application/octet-stream", size: file.size });
@@ -226,8 +233,16 @@ export default function ScreenMirror() {
       sendGesture({ type: "file_upload_finish", requestId });
       setTransferStatus("Finishing upload…");
     } catch (e) {
+      uploadRequestRef.current = null; setTransferBusy(false);
       setTransferStatus(e instanceof Error ? e.message : "Upload failed.");
     }
+  };
+
+  const cancelTransfer = () => {
+    const requestId = downloadRef.current?.id ?? uploadRequestRef.current;
+    if (!requestId) return;
+    sendGesture({ type: "file_cancel", requestId });
+    setTransferStatus("Cancelling transfer…");
   };
 
   const formatSize = (size: number) => {
@@ -328,9 +343,9 @@ export default function ScreenMirror() {
         </div>)}</div>}
       <div className="phone-file-upload">
         <label htmlFor="webphone-upload">Upload from laptop</label>
-        <input id="webphone-upload" type="file" onChange={uploadFile} disabled={!controlReady}/>
+        <input id="webphone-upload" type="file" onChange={uploadFile} disabled={!controlReady || transferBusy}/>
       </div>
-      {transferStatus && <p className="phone-transfer-status" role="status">{transferStatus}</p>}
+      {transferStatus && <div className="phone-transfer-row"><p className="phone-transfer-status" role="status">{transferStatus}</p>{transferBusy && <button type="button" className="phone-transfer-cancel" onClick={cancelTransfer}>Cancel transfer</button>}</div>}
       <small className="phone-files-note">Uploads and downloads are limited to 8 MB per file and only use the folder you explicitly shared on Android.</small>
     </section>
     <div className="mirror-tip">1. Connect viewer here. 2. Start screen sharing on Android and approve the system prompt. 3. Enable WebPhone remote control in Android Accessibility settings. 4. Tap, swipe, or focus a non-password text field and send text.</div>
