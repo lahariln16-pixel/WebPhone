@@ -157,7 +157,7 @@ export default {
         const pairId=randomHex(16), code=String(crypto.getRandomValues(new Uint32Array(1))[0]%100000000).padStart(8,"0");
         const browserSecret=randomHex(), expiresAt=Date.now()+4*60*60*1000;
         const session=env.PAIRINGS.getByName(pairId);
-        session.start(await hash(code),await hash(browserSecret),expiresAt);
+        await session.start(await hash(code),await hash(browserSecret),expiresAt);
         const index=env.PAIRING_INDEX.getByName("global");
         await index.fetch("https://index/put",{method:"POST",body:JSON.stringify({action:"put",codeHash:await hash(code),pairId,expiresAt})});
         return json({pairId,code,browserSecret,expiresAt},201,headers);
@@ -190,6 +190,9 @@ export default {
         return "error" in result ? json(result,401,headers) : json(result,200,headers);
       }
       return json({error:"not_found"},404,headers);
-    } catch { return json({error:"internal_error"},500,headers); }
+    } catch (error) {
+      console.error("[webphone-pairing] request failed", { path, error: error instanceof Error ? error.stack ?? error.message : String(error) });
+      return json({error:"internal_error"},500,headers);
+    }
   }
 };
