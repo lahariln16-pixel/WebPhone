@@ -263,7 +263,6 @@ export default function ScreenMirror() {
           // Count candidates as soon as they arrive, including candidates that
           // precede the offer while they are buffered for setRemoteDescription.
           iceCandidateCounts.current.remote += 1;
-          const pendingCount = pendingIce.current.length + (peer.current && remoteReady.current ? 0 : 1);
           setIceDiagnostics("ICE " + (peer.current?.iceConnectionState ?? "waiting for offer") + " · local candidates " + iceCandidateCounts.current.local + " · remote candidates " + iceCandidateCounts.current.remote + (remoteReady.current ? "" : " · buffering"));
           if (peer.current && remoteReady.current) await peer.current.addIceCandidate(candidate);
           else pendingIce.current.push(candidate);
@@ -542,4 +541,5 @@ export default function ScreenMirror() {
     <div className="mirror-tip">1. Connect viewer here. 2. Start screen sharing on Android and approve the system prompt. 3. Enable WebPhone remote control in Android Accessibility settings. 4. Tap, swipe, or focus a non-password text field and send text.</div>
   </section>;
 }
+
 
