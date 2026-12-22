@@ -171,7 +171,9 @@ class ScreenCaptureService : Service() {
                     return
                 }
                 try {
-                    val entries = JSONObject(raw).getJSONArray("iceServers")
+                    val configPayload = JSONObject(raw)
+                    val mode = configPayload.optString("mode", "turn")
+                    val entries = configPayload.getJSONArray("iceServers")
                     val servers = mutableListOf<PeerConnection.IceServer>()
                     for (i in 0 until entries.length()) {
                         val item = entries.getJSONObject(i)
@@ -188,8 +190,13 @@ class ScreenCaptureService : Service() {
                             servers.add(builder.createIceServer())
                         }
                     }
-                    if (servers.isEmpty()) throw IllegalStateException("Cloudflare returned no ICE servers")
-                    main.post { if (!stopped) createOffer(servers) }
+                    if (servers.isEmpty()) throw IllegalStateException("Server returned no ICE servers")
+                    main.post {
+                        if (!stopped) {
+                            broadcastStatus(if (mode == "stun-only") "Direct connection · STUN only (no relay)" else "TURN relay configuration ready")
+                            createOffer(servers)
+                        }
+                    }
                 } catch (e: Exception) {
                     main.post { if (!stopped) broadcastError("Invalid TURN configuration: " + (e.message ?: "unknown error")) }
                 }
