@@ -37,6 +37,7 @@ export default function ScreenMirror() {
   const [transferBusy, setTransferBusy] = useState(false);
   const pendingIce = useRef<RTCIceCandidateInit[]>([]);
   const remoteReady = useRef(false);
+  const iceCandidateCounts = useRef({ local: 0, remote: 0 });
 
   const recoveryTimer = useRef<number | null>(null);
   const restartAttempts = useRef(0);
@@ -98,8 +99,7 @@ export default function ScreenMirror() {
         if (message.type === "offer" && message.sdp) {
           peer.current?.close();
           const pc = new RTCPeerConnection({ iceServers: [{ urls: "stun:stun.l.google.com:19302" }] });
-          let localCandidateCount = 0;
-          let remoteCandidateCount = 0;
+          iceCandidateCounts.current = { local: 0, remote: 0 };
           setIceDiagnostics("ICE: gathering local candidates…");
           peer.current = pc;
           pc.ontrack = (trackEvent) => {
@@ -189,7 +189,7 @@ export default function ScreenMirror() {
           };
           pc.onicecandidate = (iceEvent) => {
             if (iceEvent.candidate) {
-              localCandidateCount += 1;
+              iceCandidateCounts.current.local += 1;
               setIceDiagnostics("ICE " + pc.iceConnectionState + " · local candidates " + localCandidateCount + " · remote candidates " + remoteCandidateCount);
               if (ws.readyState === WebSocket.OPEN) {
                 ws.send(JSON.stringify({ type: "ice", candidate: iceEvent.candidate.candidate, sdpMid: iceEvent.candidate.sdpMid, sdpMLineIndex: iceEvent.candidate.sdpMLineIndex }));
@@ -238,7 +238,7 @@ export default function ScreenMirror() {
         } else if (message.type === "ice" && message.candidate) {
           const candidate = { candidate: message.candidate, sdpMid: message.sdpMid, sdpMLineIndex: message.sdpMLineIndex };
           if (peer.current) {
-            remoteCandidateCount += 1;
+            iceCandidateCounts.current.remote += 1;
             setIceDiagnostics("ICE " + peer.current.iceConnectionState + " · local candidates " + localCandidateCount + " · remote candidates " + remoteCandidateCount);
           }
           if (peer.current && remoteReady.current) await peer.current.addIceCandidate(candidate);
