@@ -45,6 +45,9 @@ class ScreenCaptureService : Service() {
     private var egl: EglBase? = null
     private var stopped = false
     private val pendingRemoteIce = mutableListOf<IceCandidate>()
+    // A previous remote description can still be present while a new ICE restart
+    // offer/answer is being applied. Buffer candidates until the new SDP is ready.
+    @Volatile private var remoteDescriptionPending = false
     private var controlChannel: DataChannel? = null
     private var uploadRequestId: String? = null
     private var uploadName = ""
@@ -577,10 +580,8 @@ class ScreenCaptureService : Service() {
                 val sdp = message.optString("sdp")
                 if (sdp.isNotBlank()) peer?.setRemoteDescription(object : SdpObserver {
                     override fun onSetSuccess() {
-                        synchronized(pendingRemoteIce) {
-                            pendingRemoteIce.forEach { peer?.addIceCandidate(it) }
-                            pendingRemoteIce.clear()
-                        }
+                        remoteDescriptionPending = false
+                        applyPendingRemoteIce()
                         peer?.createAnswer(object : SdpObserver {
                             override fun onCreateSuccess(description: SessionDescription) {
                                 peer?.setLocalDescription(object : SdpObserver {
@@ -597,35 +598,54 @@ class ScreenCaptureService : Service() {
                             override fun onSetFailure(error: String) { broadcastError("ICE recovery answer failed: " + error) }
                         }, MediaConstraints())
                     }
-                    override fun onSetFailure(error: String) { broadcastError("ICE recovery offer rejected: " + error) }
+                    override fun onSetFailure(error: String) {
+                        remoteDescriptionPending = false
+                        broadcastError("ICE recovery offer rejected: " + error)
+                    }
                     override fun onCreateSuccess(p0: SessionDescription) {}
                     override fun onCreateFailure(p0: String) {}
                 }, SessionDescription(SessionDescription.Type.OFFER, sdp))
             }
             "answer" -> {
                 val sdp = message.optString("sdp")
-                if (sdp.isNotBlank()) peer?.setRemoteDescription(object : SdpObserver {
+                if (sdp.isNotBlank()) {
+                    remoteDescriptionPending = true
+                    peer?.setRemoteDescription(object : SdpObserver {
                     override fun onSetSuccess() {
-                        synchronized(pendingRemoteIce) {
-                            pendingRemoteIce.forEach { peer?.addIceCandidate(it) }
-                            pendingRemoteIce.clear()
-                        }
+                        remoteDescriptionPending = false
+                        applyPendingRemoteIce()
                         broadcastStatus("Browser answer received")
                     }
-                    override fun onSetFailure(error: String) { broadcastError(error) }
+                    override fun onSetFailure(error: String) {
+                        remoteDescriptionPending = false
+                        broadcastError(error)
+                    }
                     override fun onCreateSuccess(p0: SessionDescription) {}
                     override fun onCreateFailure(p0: String) {}
-                }, SessionDescription(SessionDescription.Type.ANSWER, sdp))
+                    }, SessionDescription(SessionDescription.Type.ANSWER, sdp))
+                }
             }
             "ice" -> {
                 val candidate = message.optString("candidate")
                 if (candidate.isNotBlank()) {
                     val ice = IceCandidate(message.optString("sdpMid", "0"), message.optInt("sdpMLineIndex", 0), candidate)
-                    if (peer?.remoteDescription != null) peer?.addIceCandidate(ice)
-                    else synchronized(pendingRemoteIce) { pendingRemoteIce.add(ice) }
+                    if (peer?.remoteDescription != null && !remoteDescriptionPending) {
+                        peer?.addIceCandidate(ice)
+                    } else synchronized(pendingRemoteIce) { pendingRemoteIce.add(ice) }
                 }
             }
             "hangup" -> { stopSharing(); stopSelf() }
+        }
+    }
+
+    private fun applyPendingRemoteIce() {
+        val queued = synchronized(pendingRemoteIce) {
+            pendingRemoteIce.toList().also { pendingRemoteIce.clear() }
+        }
+        queued.forEach { candidate ->
+            if (peer?.addIceCandidate(candidate) != true) {
+                broadcastStatus("A remote ICE candidate was rejected")
+            }
         }
     }
 
