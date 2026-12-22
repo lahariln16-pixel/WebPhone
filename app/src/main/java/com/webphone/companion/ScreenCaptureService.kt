@@ -578,7 +578,9 @@ class ScreenCaptureService : Service() {
         when (message.optString("type")) {
             "offer" -> {
                 val sdp = message.optString("sdp")
-                if (sdp.isNotBlank()) peer?.setRemoteDescription(object : SdpObserver {
+                if (sdp.isNotBlank()) {
+                    remoteDescriptionPending = true
+                    peer?.setRemoteDescription(object : SdpObserver {
                     override fun onSetSuccess() {
                         remoteDescriptionPending = false
                         applyPendingRemoteIce()
@@ -604,7 +606,8 @@ class ScreenCaptureService : Service() {
                     }
                     override fun onCreateSuccess(p0: SessionDescription) {}
                     override fun onCreateFailure(p0: String) {}
-                }, SessionDescription(SessionDescription.Type.OFFER, sdp))
+                    }, SessionDescription(SessionDescription.Type.OFFER, sdp))
+                }
             }
             "answer" -> {
                 val sdp = message.optString("sdp")
