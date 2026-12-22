@@ -21,6 +21,8 @@ import android.os.Looper
 import org.json.JSONObject
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
@@ -152,9 +154,7 @@ class ScreenCaptureService : Service() {
     private fun fetchIceConfigAndCreateOffer(api: String, pairId: String, token: String, attempt: Int = 0) {
         if (stopped) return
         val body = JSONObject().put("pairId", pairId).put("role", "device").put("credential", token).toString()
-        val requestBody = okhttp3.RequestBody.create(
-            okhttp3.MediaType.parse("application/json; charset=utf-8"), body
-        )
+        val requestBody = body.toRequestBody("application/json; charset=utf-8".toMediaType())
         val request = Request.Builder().url(api.trimEnd('/') + "/api/ice-config")
             .post(requestBody).build()
         http.newCall(request).enqueue(object : okhttp3.Callback {
