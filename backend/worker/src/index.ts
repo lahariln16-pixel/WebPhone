@@ -230,7 +230,7 @@ export class PairingSession extends DurableObject<Env> {
     try { data = JSON.parse(raw); } catch { socket.close(1003, "Invalid JSON"); return; }
     if (!data || typeof data !== "object" || Array.isArray(data)) { socket.close(1003, "Invalid signal"); return; }
     const type = (data as Record<string, unknown>).type;
-    if (type !== "offer" && type !== "answer" && type !== "ice" && type !== "hangup") { socket.close(1008, "Unsupported signal"); return; }
+    if (type !== "offer" && type !== "answer" && type !== "ice" && type !== "ice-diagnostic" && type !== "hangup") { socket.close(1008, "Unsupported signal"); return; }
     const attachment = socket.deserializeAttachment() as { role?: string } | null;
     const targetRole = attachment?.role === "browser" ? "device" : "browser";
     const payload = JSON.stringify(data);
