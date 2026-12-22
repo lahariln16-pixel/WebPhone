@@ -279,7 +279,7 @@ export default {
           | { error: string }
           | { iceServers: unknown[]; expiresAt: number };
         if ("error" in result) {
-          const status = result.error === "unauthorized" ? 401 : result.error === "device_not_paired" ? 409 : result.error === "turn_not_configured" ? 503 : 502;
+          const status = result.error === "unauthorized" ? 401 : result.error === "device_not_paired" ? 409 : result.error === "turn_quota_reached" ? 429 : (result.error === "turn_not_configured" || result.error === "turn_usage_unavailable") ? 503 : 502;
           return json({ error: result.error }, status, headers);
         }
         return json({ iceServers: result.iceServers, expiresAt: result.expiresAt }, 200, headers);
