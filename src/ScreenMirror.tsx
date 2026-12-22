@@ -98,7 +98,24 @@ export default function ScreenMirror() {
         const message = JSON.parse(String(event.data)) as { type: string; sdp?: string; candidate?: string; sdpMid?: string; sdpMLineIndex?: number };
         if (message.type === "offer" && message.sdp) {
           peer.current?.close();
-          const pc = new RTCPeerConnection({ iceServers: [{ urls: "stun:stun.l.google.com:19302" }] });
+          let iceConfig: { iceServers?: RTCIceServer[]; retryAfter?: number } | null = null;
+          for (let attempt = 0; attempt < 13; attempt++) {
+            const response = await fetch(saved.apiUrl + "/api/ice-config", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ pairId: saved.pairId, role: "browser", credential: saved.browserSecret })
+            });
+            const payload = await response.json().catch(() => ({})) as { iceServers?: RTCIceServer[]; retryAfter?: number; error?: string };
+            if (response.ok && Array.isArray(payload.iceServers)) { iceConfig = payload; break; }
+            if (response.status !== 503 || payload.error !== "turn_credential_propagating" || attempt === 12) {
+              setStatus("TURN setup failed · " + (payload.error || "ICE configuration unavailable"));
+              return;
+            }
+            setStatus("TURN relay is preparing · retrying shortly…");
+            await new Promise(resolve => window.setTimeout(resolve, Math.min(10000, (payload.retryAfter ?? 10) * 1000)));
+          }
+          if (!iceConfig?.iceServers) { setStatus("TURN relay is not ready yet. Reconnect in a moment."); return; }
+          const pc = new RTCPeerConnection({ iceServers: iceConfig.iceServers });
           iceCandidateCounts.current = { local: 0, remote: 0 };
           setIceDiagnostics("ICE: gathering local candidates…");
           peer.current = pc;
