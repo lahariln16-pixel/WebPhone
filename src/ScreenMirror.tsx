@@ -63,6 +63,8 @@ export default function ScreenMirror() {
     restartAttempts.current += 1;
     setStatus("Media connection unstable · attempting recovery " + restartAttempts.current + "/2…");
     try {
+      // Queue remote ICE candidates until the matching restart answer is installed.
+      remoteReady.current = false;
       pc.restartIce();
       const offer = await pc.createOffer({ iceRestart: true });
       if (pc !== peer.current || ws !== socket.current || ws.readyState !== WebSocket.OPEN) return;
@@ -204,6 +206,7 @@ export default function ScreenMirror() {
               setStatus("Media briefly disconnected · waiting for network recovery…");
             }
           };
+          remoteReady.current = false;
           await pc.setRemoteDescription({ type: "offer", sdp: message.sdp });
           remoteReady.current = true;
           for (const candidate of pendingIce.current) await pc.addIceCandidate(candidate);
@@ -213,7 +216,11 @@ export default function ScreenMirror() {
           ws.send(JSON.stringify({ type: "answer", sdp: answer.sdp }));
           setStatus("Negotiating live video…");
         } else if (message.type === "answer" && message.sdp && peer.current) {
+          remoteReady.current = false;
           await peer.current.setRemoteDescription({ type: "answer", sdp: message.sdp });
+          remoteReady.current = true;
+          for (const candidate of pendingIce.current) await peer.current.addIceCandidate(candidate);
+          pendingIce.current = [];
           setStatus("ICE recovery answer received · checking media…");
         } else if (message.type === "ice" && message.candidate) {
           const candidate = { candidate: message.candidate, sdpMid: message.sdpMid, sdpMLineIndex: message.sdpMLineIndex };
