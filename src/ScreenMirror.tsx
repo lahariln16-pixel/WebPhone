@@ -14,6 +14,7 @@ export default function ScreenMirror() {
   const control = useRef<RTCDataChannel | null>(null);
   const pointerStart = useRef<PointerStart | null>(null);
   const [status, setStatus] = useState("Ready to connect");
+  const [iceDiagnostics, setIceDiagnostics] = useState("ICE: waiting for peer connection");
   const [error, setError] = useState("");
   const [connected, setConnected] = useState(false);
   const [listening, setListening] = useState(false);
@@ -36,6 +37,7 @@ export default function ScreenMirror() {
   const [transferBusy, setTransferBusy] = useState(false);
   const pendingIce = useRef<RTCIceCandidateInit[]>([]);
   const remoteReady = useRef(false);
+  const iceCandidateCounts = useRef({ local: 0, remote: 0 });
 
   const recoveryTimer = useRef<number | null>(null);
   const restartAttempts = useRef(0);
@@ -63,6 +65,8 @@ export default function ScreenMirror() {
     restartAttempts.current += 1;
     setStatus("Media connection unstable · attempting recovery " + restartAttempts.current + "/2…");
     try {
+      // Queue remote ICE candidates until the matching restart answer is installed.
+      remoteReady.current = false;
       pc.restartIce();
       const offer = await pc.createOffer({ iceRestart: true });
       if (pc !== peer.current || ws !== socket.current || ws.readyState !== WebSocket.OPEN) return;
@@ -95,6 +99,8 @@ export default function ScreenMirror() {
         if (message.type === "offer" && message.sdp) {
           peer.current?.close();
           const pc = new RTCPeerConnection({ iceServers: [{ urls: "stun:stun.l.google.com:19302" }] });
+          iceCandidateCounts.current = { local: 0, remote: 0 };
+          setIceDiagnostics("ICE: gathering local candidates…");
           peer.current = pc;
           pc.ontrack = (trackEvent) => {
             if (video.current) {
@@ -182,9 +188,18 @@ export default function ScreenMirror() {
             dataEvent.channel.onerror = () => { setControlReady(false); setError("Remote-control data channel failed."); };
           };
           pc.onicecandidate = (iceEvent) => {
-            if (iceEvent.candidate && ws.readyState === WebSocket.OPEN) {
-              ws.send(JSON.stringify({ type: "ice", candidate: iceEvent.candidate.candidate, sdpMid: iceEvent.candidate.sdpMid, sdpMLineIndex: iceEvent.candidate.sdpMLineIndex }));
+            if (iceEvent.candidate) {
+              iceCandidateCounts.current.local += 1;
+              setIceDiagnostics("ICE " + pc.iceConnectionState + " · local candidates " + iceCandidateCounts.current.local + " · remote candidates " + iceCandidateCounts.current.remote);
+              if (ws.readyState === WebSocket.OPEN) {
+                ws.send(JSON.stringify({ type: "ice", candidate: iceEvent.candidate.candidate, sdpMid: iceEvent.candidate.sdpMid, sdpMLineIndex: iceEvent.candidate.sdpMLineIndex }));
+              }
+            } else {
+              setIceDiagnostics("ICE gathering complete · local candidates " + iceCandidateCounts.current.local + " · remote candidates " + iceCandidateCounts.current.remote);
             }
+          };
+          pc.oniceconnectionstatechange = () => {
+            setIceDiagnostics("ICE " + pc.iceConnectionState + " · local candidates " + iceCandidateCounts.current.local + " · remote candidates " + iceCandidateCounts.current.remote);
           };
           pc.onconnectionstatechange = () => {
             if (pc.connectionState === "connected") {
@@ -204,6 +219,7 @@ export default function ScreenMirror() {
               setStatus("Media briefly disconnected · waiting for network recovery…");
             }
           };
+          remoteReady.current = false;
           await pc.setRemoteDescription({ type: "offer", sdp: message.sdp });
           remoteReady.current = true;
           for (const candidate of pendingIce.current) await pc.addIceCandidate(candidate);
@@ -213,10 +229,18 @@ export default function ScreenMirror() {
           ws.send(JSON.stringify({ type: "answer", sdp: answer.sdp }));
           setStatus("Negotiating live video…");
         } else if (message.type === "answer" && message.sdp && peer.current) {
+          remoteReady.current = false;
           await peer.current.setRemoteDescription({ type: "answer", sdp: message.sdp });
+          remoteReady.current = true;
+          for (const candidate of pendingIce.current) await peer.current.addIceCandidate(candidate);
+          pendingIce.current = [];
           setStatus("ICE recovery answer received · checking media…");
         } else if (message.type === "ice" && message.candidate) {
           const candidate = { candidate: message.candidate, sdpMid: message.sdpMid, sdpMLineIndex: message.sdpMLineIndex };
+          if (peer.current) {
+            iceCandidateCounts.current.remote += 1;
+            setIceDiagnostics("ICE " + peer.current.iceConnectionState + " · local candidates " + iceCandidateCounts.current.local + " · remote candidates " + iceCandidateCounts.current.remote);
+          }
           if (peer.current && remoteReady.current) await peer.current.addIceCandidate(candidate);
           else pendingIce.current.push(candidate);
         } else if (message.type === "hangup") {
@@ -415,6 +439,7 @@ export default function ScreenMirror() {
       <button type="button" disabled={!controlReady} onClick={() => sendGesture({ type: "nav", action: "quick_settings" })}><SlidersHorizontal size={15}/> Quick settings</button>
     </div>
     <div className="mirror-control-status"><MousePointer2 size={15}/>{controlReady ? "Remote touch and keyboard channel ready." : "Remote controls wait for the WebRTC data channel and WebPhone Accessibility permission on Android."}</div>
+    <div className="mirror-control-status" role="status">{iceDiagnostics}</div>
     <form className="mirror-keyboard" onSubmit={sendKeyboardText}>
       <label htmlFor="webphone-keyboard">TYPE TO PHONE</label>
       <div>
