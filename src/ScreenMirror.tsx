@@ -110,7 +110,7 @@ export default function ScreenMirror() {
             setStatus("Could not reach TURN configuration service.");
             return;
           }
-          const icePayload = await iceResponse.json().catch(() => ({})) as { iceServers?: RTCIceServer[]; error?: string };
+          const icePayload = await iceResponse.json().catch(() => ({})) as { iceServers?: RTCIceServer[]; error?: string; mode?: string };
           if (!iceResponse.ok || !Array.isArray(icePayload.iceServers) || icePayload.iceServers.length === 0) {
             setStatus(icePayload.error === "turn_quota_reached"
               ? "TURN relay paused · 900 GB monthly safety limit reached."
@@ -119,6 +119,8 @@ export default function ScreenMirror() {
                 : "TURN setup failed · " + (icePayload.error || "ICE configuration unavailable"));
             return;
           }
+          if (icePayload.mode === "stun-only") setStatus("Direct connection · STUN only (no relay or billing)");
+          else setStatus("TURN relay configuration ready · negotiating…");
           const pc = new RTCPeerConnection({ iceServers: icePayload.iceServers });
           iceCandidateCounts.current = { local: 0, remote: 0 };
           setIceDiagnostics("ICE: gathering local candidates…");

@@ -95,8 +95,8 @@ export class PairingSession extends DurableObject<Env> {
     if (row.state === "waiting" && row.expires_at < Date.now()) return { error:"pairing_expired" };
     return { state:row.state, deviceName:row.device_name, expiresAt:row.expires_at };
   }
-  private turnCredentialPromise: Promise<{ iceServers?: unknown[]; expiresAt?: number; error?: string }> | null = null;
-  async iceConfig(role: string, credential: string, pairId: string): Promise<{ iceServers?: unknown[]; expiresAt?: number; error?: string }> {
+  private turnCredentialPromise: Promise<{ iceServers?: unknown[]; expiresAt?: number; mode?: string; error?: string }> | null = null;
+  async iceConfig(role: string, credential: string, pairId: string): Promise<{ iceServers?: unknown[]; expiresAt?: number; mode?: string; error?: string }> {
     const row = this.ctx.storage.sql.exec<PairRecord>("SELECT * FROM pairing WHERE id=1").toArray()[0];
     if (!row || row.state !== "paired") return { error: "device_not_paired" };
     const suppliedHash = await hash(credential);
@@ -104,7 +104,15 @@ export class PairingSession extends DurableObject<Env> {
     if (!expectedHash || !equal(expectedHash, suppliedHash)) return { error: "unauthorized" };
     if (!this.env.TURN_KEY_ID || !this.env.TURN_KEY_API_TOKEN ||
         !this.env.TURN_ANALYTICS_API_TOKEN || !this.env.TURN_USAGE_ACCOUNT_ID) {
-      return { error: "turn_not_configured" };
+      // No TURN account or billing setup: use public STUN only. STUN discovers
+      // direct paths; it never relays media or creates TURN usage charges.
+      return {
+        mode: "stun-only",
+        iceServers: [
+          { urls: "stun:stun.cloudflare.com:3478" },
+          { urls: "stun:stun.l.google.com:19302" }
+        ]
+      };
     }
 
     if (!this.turnCredentialPromise) {
@@ -282,12 +290,12 @@ export default {
         }
         const result = await env.PAIRINGS.getByName(pairId).iceConfig(role, credential, pairId) as
           | { error: string }
-          | { iceServers: unknown[]; expiresAt: number };
+          | { iceServers: unknown[]; expiresAt?: number; mode?: string };
         if ("error" in result) {
           const status = result.error === "unauthorized" ? 401 : result.error === "device_not_paired" ? 409 : result.error === "turn_quota_reached" ? 429 : (result.error === "turn_not_configured" || result.error === "turn_usage_unavailable") ? 503 : 502;
           return json({ error: result.error }, status, headers);
         }
-        return json({ iceServers: result.iceServers, expiresAt: result.expiresAt }, 200, headers);
+        return json({ iceServers: result.iceServers, expiresAt: result.expiresAt, mode: result.mode ?? "turn" }, 200, headers);
       }
       if (path === "/api/device/connect") {
         const token=str(b,"deviceToken",128), pairId=str(b,"pairId",64);
