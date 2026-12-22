@@ -94,7 +94,7 @@ export class PairingSession extends DurableObject<Env> {
     return { state:row.state, deviceName:row.device_name, expiresAt:row.expires_at };
   }
   private turnCredentialPromise: Promise<{ iceServers?: unknown[]; expiresAt?: number; error?: string }> | null = null;
-  async iceConfig(role: string, credential: string): Promise<{ iceServers?: unknown[]; expiresAt?: number; error?: string }> {
+  async iceConfig(role: string, credential: string, pairId: string): Promise<{ iceServers?: unknown[]; expiresAt?: number; error?: string }> {
     const row = this.ctx.storage.sql.exec<PairRecord>("SELECT * FROM pairing WHERE id=1").toArray()[0];
     if (!row || row.state !== "paired") return { error: "device_not_paired" };
     const suppliedHash = await hash(credential);
@@ -116,7 +116,7 @@ export class PairingSession extends DurableObject<Env> {
               Authorization: `Bearer ${this.env.TURN_KEY_API_TOKEN}`,
               "Content-Type": "application/json"
             },
-            body: JSON.stringify({ ttl: 86400 })
+            body: JSON.stringify({ ttl: 86400, customIdentifier: "webphone-" + pairId })
           }
         );
         if (!response.ok) {
@@ -222,7 +222,7 @@ export default {
         if (!pairId || !/^[a-f0-9]{32}$/.test(pairId) || !credential || (role !== "browser" && role !== "device")) {
           return json({ error: "invalid_ice_credentials" }, 400, headers);
         }
-        const result = await env.PAIRINGS.getByName(pairId).iceConfig(role, credential);
+        const result = await env.PAIRINGS.getByName(pairId).iceConfig(role, credential, pairId);
         if ("error" in result) {
           const status = result.error === "unauthorized" ? 401 : result.error === "device_not_paired" ? 409 : result.error === "turn_not_configured" ? 503 : 502;
           return json({ error: result.error }, status, headers);
