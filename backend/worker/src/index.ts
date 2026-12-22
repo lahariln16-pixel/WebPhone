@@ -6,6 +6,8 @@ interface Env {
   ALLOWED_ORIGINS?: string;
   TURN_KEY_ID?: string;
   TURN_KEY_API_TOKEN?: string;
+  TURN_ANALYTICS_API_TOKEN?: string;
+  TURN_USAGE_ACCOUNT_ID?: string;
 }
 type PairState = "waiting" | "paired" | "revoked";
 interface PairRecord { [key: string]: string | number | null;
@@ -100,14 +102,65 @@ export class PairingSession extends DurableObject<Env> {
     const suppliedHash = await hash(credential);
     const expectedHash = role === "browser" ? row.browser_hash : role === "device" ? (row.device_token_hash ?? "") : "";
     if (!expectedHash || !equal(expectedHash, suppliedHash)) return { error: "unauthorized" };
-    if (!this.env.TURN_KEY_ID || !this.env.TURN_KEY_API_TOKEN) return { error: "turn_not_configured" };
+    if (!this.env.TURN_KEY_ID || !this.env.TURN_KEY_API_TOKEN ||
+        !this.env.TURN_ANALYTICS_API_TOKEN || !this.env.TURN_USAGE_ACCOUNT_ID) {
+      return { error: "turn_not_configured" };
+    }
 
     if (!this.turnCredentialPromise) {
       this.turnCredentialPromise = (async () => {
         const now = Date.now();
-        const saved = await this.ctx.storage.get<{ iceServers: unknown[]; expiresAt: number }>("cloudflareTurnIceServers");
-        if (saved && saved.expiresAt > now + 60_000) return saved;
+        // Fail closed: do not issue or reuse relay credentials unless current-month
+        // TURN egress can be checked successfully.
+        const accountId = this.env.TURN_USAGE_ACCOUNT_ID!;
+        if (!/^[a-f0-9]{32}$/i.test(accountId)) return { error: "turn_usage_unavailable" };
+        const monthStart = new Date(Date.UTC(new Date(now).getUTCFullYear(), new Date(now).getUTCMonth(), 1)).toISOString();
+        const monthEnd = new Date(now).toISOString();
+        const usageQuery = `query {
+          viewer {
+            accounts(filter: { accountTag: "${accountId}" }) {
+              callsTurnUsageAdaptiveGroups(
+                limit: 1
+                filter: { date_geq: "${monthStart}", date_leq: "${monthEnd}" }
+              ) {
+                sum { egressBytes }
+              }
+            }
+          }
+        }`;
+        let usedBytes: number;
+        try {
+          const analytics = await fetch("https://api.cloudflare.com/client/v4/graphql", {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${this.env.TURN_ANALYTICS_API_TOKEN}`,
+              "Content-Type": "application/json"
+            },
+            body: JSON.stringify({ query: usageQuery })
+          });
+          if (!analytics.ok) return { error: "turn_usage_unavailable" };
+          const report = await analytics.json() as {
+            errors?: unknown[];
+            data?: { viewer?: { accounts?: Array<{ callsTurnUsageAdaptiveGroups?: Array<{ sum?: { egressBytes?: number | string } }> }> } };
+          };
+          if (report.errors?.length) return { error: "turn_usage_unavailable" };
+          const rawUsage = report.data?.viewer?.accounts?.[0]?.callsTurnUsageAdaptiveGroups?.[0]?.sum?.egressBytes ?? 0;
+          usedBytes = Number(rawUsage);
+          if (!Number.isFinite(usedBytes) || usedBytes < 0) return { error: "turn_usage_unavailable" };
+        } catch {
+          return { error: "turn_usage_unavailable" };
+        }
 
+        // Cloudflare bills TURN egress. Stop well before the 1,000 GB free tier.
+        const safeLimitBytes = 900 * 1_000_000_000;
+        if (usedBytes >= safeLimitBytes) return { error: "turn_quota_reached" };
+
+        const saved = await this.ctx.storage.get<{ iceServers: unknown[]; expiresAt: number }>("cloudflareTurnIceServers");
+        if (saved && saved.expiresAt > now + 30_000) return saved;
+
+        // Short-lived credentials reduce the window in which a cached credential
+        // can continue creating new relay allocations after the safety limit trips.
+        const credentialTtlSeconds = 900;
         const response = await fetch(
           `https://rtc.live.cloudflare.com/v1/turn/keys/${encodeURIComponent(this.env.TURN_KEY_ID!)}/credentials/generate-ice-servers`,
           {
@@ -116,7 +169,7 @@ export class PairingSession extends DurableObject<Env> {
               Authorization: `Bearer ${this.env.TURN_KEY_API_TOKEN}`,
               "Content-Type": "application/json"
             },
-            body: JSON.stringify({ ttl: 86400, customIdentifier: "webphone-" + pairId })
+            body: JSON.stringify({ ttl: credentialTtlSeconds, customIdentifier: "webphone-" + pairId })
           }
         );
         if (!response.ok) {
@@ -127,7 +180,7 @@ export class PairingSession extends DurableObject<Env> {
         if (!Array.isArray(payload.iceServers) || payload.iceServers.length === 0) {
           return { error: "turn_ice_config_invalid" };
         }
-        const result = { iceServers: payload.iceServers, expiresAt: now + 86400_000 };
+        const result = { iceServers: payload.iceServers, expiresAt: now + credentialTtlSeconds * 1000 };
         await this.ctx.storage.put("cloudflareTurnIceServers", result);
         return result;
       })().finally(() => { this.turnCredentialPromise = null; });
