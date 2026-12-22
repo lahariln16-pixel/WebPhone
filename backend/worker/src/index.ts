@@ -144,7 +144,12 @@ export class PairingSession extends DurableObject<Env> {
             data?: { viewer?: { accounts?: Array<{ callsTurnUsageAdaptiveGroups?: Array<{ sum?: { egressBytes?: number | string } }> }> } };
           };
           if (report.errors?.length) return { error: "turn_usage_unavailable" };
-          const rawUsage = report.data?.viewer?.accounts?.[0]?.callsTurnUsageAdaptiveGroups?.[0]?.sum?.egressBytes ?? 0;
+          const accounts = report.data?.viewer?.accounts;
+          if (!accounts?.length) return { error: "turn_usage_unavailable" };
+          const usageGroups = accounts[0].callsTurnUsageAdaptiveGroups;
+          if (!usageGroups) return { error: "turn_usage_unavailable" };
+          const rawUsage = usageGroups.length === 0 ? 0 : usageGroups[0]?.sum?.egressBytes;
+          if (rawUsage === undefined || rawUsage === null) return { error: "turn_usage_unavailable" };
           usedBytes = Number(rawUsage);
           if (!Number.isFinite(usedBytes) || usedBytes < 0) return { error: "turn_usage_unavailable" };
         } catch {
