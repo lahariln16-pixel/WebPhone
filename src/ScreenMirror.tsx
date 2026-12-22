@@ -190,16 +190,16 @@ export default function ScreenMirror() {
           pc.onicecandidate = (iceEvent) => {
             if (iceEvent.candidate) {
               iceCandidateCounts.current.local += 1;
-              setIceDiagnostics("ICE " + pc.iceConnectionState + " · local candidates " + localCandidateCount + " · remote candidates " + remoteCandidateCount);
+              setIceDiagnostics("ICE " + pc.iceConnectionState + " · local candidates " + iceCandidateCounts.current.local + " · remote candidates " + iceCandidateCounts.current.remote);
               if (ws.readyState === WebSocket.OPEN) {
                 ws.send(JSON.stringify({ type: "ice", candidate: iceEvent.candidate.candidate, sdpMid: iceEvent.candidate.sdpMid, sdpMLineIndex: iceEvent.candidate.sdpMLineIndex }));
               }
             } else {
-              setIceDiagnostics("ICE gathering complete · local candidates " + localCandidateCount + " · remote candidates " + remoteCandidateCount);
+              setIceDiagnostics("ICE gathering complete · local candidates " + iceCandidateCounts.current.local + " · remote candidates " + iceCandidateCounts.current.remote);
             }
           };
           pc.oniceconnectionstatechange = () => {
-            setIceDiagnostics("ICE " + pc.iceConnectionState + " · local candidates " + localCandidateCount + " · remote candidates " + remoteCandidateCount);
+            setIceDiagnostics("ICE " + pc.iceConnectionState + " · local candidates " + iceCandidateCounts.current.local + " · remote candidates " + iceCandidateCounts.current.remote);
           };
           pc.onconnectionstatechange = () => {
             if (pc.connectionState === "connected") {
@@ -239,7 +239,7 @@ export default function ScreenMirror() {
           const candidate = { candidate: message.candidate, sdpMid: message.sdpMid, sdpMLineIndex: message.sdpMLineIndex };
           if (peer.current) {
             iceCandidateCounts.current.remote += 1;
-            setIceDiagnostics("ICE " + peer.current.iceConnectionState + " · local candidates " + localCandidateCount + " · remote candidates " + remoteCandidateCount);
+            setIceDiagnostics("ICE " + peer.current.iceConnectionState + " · local candidates " + iceCandidateCounts.current.local + " · remote candidates " + iceCandidateCounts.current.remote);
           }
           if (peer.current && remoteReady.current) await peer.current.addIceCandidate(candidate);
           else pendingIce.current.push(candidate);
