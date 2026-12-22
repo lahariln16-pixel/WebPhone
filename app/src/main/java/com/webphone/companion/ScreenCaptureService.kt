@@ -573,6 +573,35 @@ class ScreenCaptureService : Service() {
 
     private fun handleSignal(message: JSONObject) {
         when (message.optString("type")) {
+            "offer" -> {
+                val sdp = message.optString("sdp")
+                if (sdp.isNotBlank()) peer?.setRemoteDescription(object : SdpObserver {
+                    override fun onSetSuccess() {
+                        synchronized(pendingRemoteIce) {
+                            pendingRemoteIce.forEach { peer?.addIceCandidate(it) }
+                            pendingRemoteIce.clear()
+                        }
+                        peer?.createAnswer(object : SdpObserver {
+                            override fun onCreateSuccess(description: SessionDescription) {
+                                peer?.setLocalDescription(object : SdpObserver {
+                                    override fun onSetSuccess() {
+                                        socket?.send(JSONObject().put("type", "answer").put("sdp", description.description).toString())
+                                    }
+                                    override fun onSetFailure(error: String) { broadcastError("ICE recovery answer failed: " + error) }
+                                    override fun onCreateSuccess(p0: SessionDescription) {}
+                                    override fun onCreateFailure(p0: String) {}
+                                }, description)
+                            }
+                            override fun onSetSuccess() {}
+                            override fun onCreateFailure(error: String) { broadcastError("ICE recovery answer failed: " + error) }
+                            override fun onSetFailure(error: String) { broadcastError("ICE recovery answer failed: " + error) }
+                        }, MediaConstraints())
+                    }
+                    override fun onSetFailure(error: String) { broadcastError("ICE recovery offer rejected: " + error) }
+                    override fun onCreateSuccess(p0: SessionDescription) {}
+                    override fun onCreateFailure(p0: String) {}
+                }, SessionDescription(SessionDescription.Type.OFFER, sdp))
+            }
             "answer" -> {
                 val sdp = message.optString("sdp")
                 if (sdp.isNotBlank()) peer?.setRemoteDescription(object : SdpObserver {

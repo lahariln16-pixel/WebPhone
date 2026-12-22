@@ -37,9 +37,13 @@ export default function ScreenMirror() {
   const pendingIce = useRef<RTCIceCandidateInit[]>([]);
   const remoteReady = useRef(false);
 
+  const recoveryTimer = useRef<number | null>(null);
+  const restartAttempts = useRef(0);
+
   const stop = () => {
-    // Disconnect only this browser viewer. A "hangup" signal is handled by
-    // Android as a request to stop the screen-capture service.
+    if (recoveryTimer.current !== null) window.clearTimeout(recoveryTimer.current);
+    recoveryTimer.current = null;
+    restartAttempts.current = 0;
     control.current?.close(); control.current = null;
     socket.current?.close(1000, "Viewer disconnected");
     peer.current?.close();
@@ -48,6 +52,25 @@ export default function ScreenMirror() {
     socket.current = null; peer.current = null;
     setConnected(false); setListening(false); setControlReady(false);
     setStatus("Viewer disconnected · screen sharing remains active on Android");
+  };
+
+  const restartIce = async (pc: RTCPeerConnection, ws: WebSocket) => {
+    if (pc !== peer.current || ws !== socket.current || ws.readyState !== WebSocket.OPEN) return;
+    if (restartAttempts.current >= 2) {
+      setStatus("Media connection interrupted · reconnect the viewer or check network/TURN");
+      return;
+    }
+    restartAttempts.current += 1;
+    setStatus("Media connection unstable · attempting recovery " + restartAttempts.current + "/2…");
+    try {
+      pc.restartIce();
+      const offer = await pc.createOffer({ iceRestart: true });
+      if (pc !== peer.current || ws !== socket.current || ws.readyState !== WebSocket.OPEN) return;
+      await pc.setLocalDescription(offer);
+      ws.send(JSON.stringify({ type: "offer", sdp: offer.sdp }));
+    } catch (e) {
+      setStatus("ICE recovery failed · " + (e instanceof Error ? e.message : "try reconnecting"));
+    }
   };
 
   const connect = () => {
@@ -164,7 +187,22 @@ export default function ScreenMirror() {
             }
           };
           pc.onconnectionstatechange = () => {
-            if (pc.connectionState === "failed" || pc.connectionState === "disconnected") setStatus("Media connection interrupted");
+            if (pc.connectionState === "connected") {
+              if (recoveryTimer.current !== null) window.clearTimeout(recoveryTimer.current);
+              recoveryTimer.current = null;
+              restartAttempts.current = 0;
+              setConnected(true);
+              setStatus("Live screen connected");
+            } else if (pc.connectionState === "failed") {
+              if (recoveryTimer.current !== null) window.clearTimeout(recoveryTimer.current);
+              recoveryTimer.current = window.setTimeout(() => { void restartIce(pc, ws); }, 500);
+            } else if (pc.connectionState === "disconnected") {
+              if (recoveryTimer.current !== null) window.clearTimeout(recoveryTimer.current);
+              recoveryTimer.current = window.setTimeout(() => {
+                if (pc.connectionState === "disconnected") void restartIce(pc, ws);
+              }, 7000);
+              setStatus("Media briefly disconnected · waiting for network recovery…");
+            }
           };
           await pc.setRemoteDescription({ type: "offer", sdp: message.sdp });
           remoteReady.current = true;
@@ -174,6 +212,9 @@ export default function ScreenMirror() {
           await pc.setLocalDescription(answer);
           ws.send(JSON.stringify({ type: "answer", sdp: answer.sdp }));
           setStatus("Negotiating live video…");
+        } else if (message.type === "answer" && message.sdp && peer.current) {
+          await peer.current.setRemoteDescription({ type: "answer", sdp: message.sdp });
+          setStatus("ICE recovery answer received · checking media…");
         } else if (message.type === "ice" && message.candidate) {
           const candidate = { candidate: message.candidate, sdpMid: message.sdpMid, sdpMLineIndex: message.sdpMLineIndex };
           if (peer.current && remoteReady.current) await peer.current.addIceCandidate(candidate);
