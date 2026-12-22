@@ -12,5 +12,5 @@
     { "tag": "v1", "new_sqlite_classes": ["PairingSession"] },
     { "tag": "v2", "new_sqlite_classes": ["PairingDirectory"] }
   ],
-  "vars": { "ALLOWED_ORIGINS": "http://localhost:5173" }
+  "vars": { "ALLOWED_ORIGINS": "http://localhost:5173,https://webphone-9xs.pages.dev" }
 }
