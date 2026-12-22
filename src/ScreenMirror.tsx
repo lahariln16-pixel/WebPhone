@@ -112,7 +112,11 @@ export default function ScreenMirror() {
           }
           const icePayload = await iceResponse.json().catch(() => ({})) as { iceServers?: RTCIceServer[]; error?: string };
           if (!iceResponse.ok || !Array.isArray(icePayload.iceServers) || icePayload.iceServers.length === 0) {
-            setStatus("TURN setup failed · " + (icePayload.error || "ICE configuration unavailable"));
+            setStatus(icePayload.error === "turn_quota_reached"
+              ? "TURN relay paused · 900 GB monthly safety limit reached."
+              : icePayload.error === "turn_usage_unavailable"
+                ? "TURN relay paused · usage check unavailable (fail-safe)."
+                : "TURN setup failed · " + (icePayload.error || "ICE configuration unavailable"));
             return;
           }
           const pc = new RTCPeerConnection({ iceServers: icePayload.iceServers });
