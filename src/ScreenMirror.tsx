@@ -38,14 +38,16 @@ export default function ScreenMirror() {
   const remoteReady = useRef(false);
 
   const stop = () => {
-    if (socket.current?.readyState === WebSocket.OPEN) socket.current.send(JSON.stringify({ type: "hangup" }));
+    // Disconnect only this browser viewer. A "hangup" signal is handled by
+    // Android as a request to stop the screen-capture service.
     control.current?.close(); control.current = null;
-    socket.current?.close();
+    socket.current?.close(1000, "Viewer disconnected");
     peer.current?.close();
     pendingIce.current = []; remoteReady.current = false;
     if (video.current) video.current.srcObject = null;
     socket.current = null; peer.current = null;
-    setConnected(false); setListening(false); setControlReady(false); setStatus("Disconnected");
+    setConnected(false); setListening(false); setControlReady(false);
+    setStatus("Viewer disconnected · screen sharing remains active on Android");
   };
 
   const connect = () => {
