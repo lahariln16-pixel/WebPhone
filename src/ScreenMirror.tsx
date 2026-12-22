@@ -98,7 +98,28 @@ export default function ScreenMirror() {
         const message = JSON.parse(String(event.data)) as { type: string; sdp?: string; candidate?: string; sdpMid?: string; sdpMLineIndex?: number };
         if (message.type === "offer" && message.sdp) {
           peer.current?.close();
-          const pc = new RTCPeerConnection({ iceServers: [{ urls: "stun:stun.l.google.com:19302" }] });
+          setStatus("Getting secure TURN configuration…");
+          let iceResponse: Response;
+          try {
+            iceResponse = await fetch(saved.apiUrl + "/api/ice-config", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ pairId: saved.pairId, role: "browser", credential: saved.browserSecret })
+            });
+          } catch {
+            setStatus("Could not reach TURN configuration service.");
+            return;
+          }
+          const icePayload = await iceResponse.json().catch(() => ({})) as { iceServers?: RTCIceServer[]; error?: string };
+          if (!iceResponse.ok || !Array.isArray(icePayload.iceServers) || icePayload.iceServers.length === 0) {
+            setStatus(icePayload.error === "turn_quota_reached"
+              ? "TURN relay paused · 900 GB monthly safety limit reached."
+              : icePayload.error === "turn_usage_unavailable"
+                ? "TURN relay paused · usage check unavailable (fail-safe)."
+                : "TURN setup failed · " + (icePayload.error || "ICE configuration unavailable"));
+            return;
+          }
+          const pc = new RTCPeerConnection({ iceServers: icePayload.iceServers });
           iceCandidateCounts.current = { local: 0, remote: 0 };
           setIceDiagnostics("ICE: gathering local candidates…");
           peer.current = pc;
