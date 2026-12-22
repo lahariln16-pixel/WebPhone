@@ -4,6 +4,8 @@ interface Env {
   PAIRINGS: DurableObjectNamespace<PairingSession>;
   PAIRING_INDEX: DurableObjectNamespace<PairingDirectory>;
   ALLOWED_ORIGINS?: string;
+  TURN_KEY_ID?: string;
+  TURN_KEY_API_TOKEN?: string;
 }
 type PairState = "waiting" | "paired" | "revoked";
 interface PairRecord { [key: string]: string | number | null;
@@ -91,6 +93,47 @@ export class PairingSession extends DurableObject<Env> {
     if (row.state === "waiting" && row.expires_at < Date.now()) return { error:"pairing_expired" };
     return { state:row.state, deviceName:row.device_name, expiresAt:row.expires_at };
   }
+  private turnCredentialPromise: Promise<{ iceServers?: unknown[]; expiresAt?: number; error?: string }> | null = null;
+  async iceConfig(role: string, credential: string): Promise<{ iceServers?: unknown[]; expiresAt?: number; error?: string }> {
+    const row = this.ctx.storage.sql.exec<PairRecord>("SELECT * FROM pairing WHERE id=1").toArray()[0];
+    if (!row || row.state !== "paired") return { error: "device_not_paired" };
+    const suppliedHash = await hash(credential);
+    const expectedHash = role === "browser" ? row.browser_hash : role === "device" ? (row.device_token_hash ?? "") : "";
+    if (!expectedHash || !equal(expectedHash, suppliedHash)) return { error: "unauthorized" };
+    if (!this.env.TURN_KEY_ID || !this.env.TURN_KEY_API_TOKEN) return { error: "turn_not_configured" };
+
+    if (!this.turnCredentialPromise) {
+      this.turnCredentialPromise = (async () => {
+        const now = Date.now();
+        const saved = await this.ctx.storage.get<{ iceServers: unknown[]; expiresAt: number }>("cloudflareTurnIceServers");
+        if (saved && saved.expiresAt > now + 60_000) return saved;
+
+        const response = await fetch(
+          `https://rtc.live.cloudflare.com/v1/turn/keys/${encodeURIComponent(this.env.TURN_KEY_ID!)}/credentials/generate-ice-servers`,
+          {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${this.env.TURN_KEY_API_TOKEN}`,
+              "Content-Type": "application/json"
+            },
+            body: JSON.stringify({ ttl: 86400 })
+          }
+        );
+        if (!response.ok) {
+          console.error("[webphone-turn] credential generation failed", { status: response.status });
+          return { error: "turn_credential_generation_failed" };
+        }
+        const payload = await response.json() as { iceServers?: unknown[] };
+        if (!Array.isArray(payload.iceServers) || payload.iceServers.length === 0) {
+          return { error: "turn_ice_config_invalid" };
+        }
+        const result = { iceServers: payload.iceServers, expiresAt: now + 86400_000 };
+        await this.ctx.storage.put("cloudflareTurnIceServers", result);
+        return result;
+      })().finally(() => { this.turnCredentialPromise = null; });
+    }
+    return this.turnCredentialPromise;
+  }
   async authenticateDevice(token: string) {
     const row = this.ctx.storage.sql.exec<PairRecord>("SELECT * FROM pairing WHERE id=1").toArray()[0];
     if (!row || row.state !== "paired" || !row.device_token_hash || !equal(row.device_token_hash,await hash(token))) return { error:"device_revoked_or_invalid" };
@@ -171,6 +214,20 @@ export default {
         if (!lookup.ok || !found.pairId) return json({error:"invalid_or_expired_code"},400,headers);
         const result=await env.PAIRINGS.getByName(found.pairId).claim(await hash(code),deviceName);
         return "error" in result ? json(result,400,headers) : json({ ...result, pairId: found.pairId },200,headers);
+      }
+      if (path === "/api/ice-config") {
+        const pairId = str(b, "pairId", 64);
+        const role = str(b, "role", 16);
+        const credential = str(b, "credential", 128);
+        if (!pairId || !/^[a-f0-9]{32}$/.test(pairId) || !credential || (role !== "browser" && role !== "device")) {
+          return json({ error: "invalid_ice_credentials" }, 400, headers);
+        }
+        const result = await env.PAIRINGS.getByName(pairId).iceConfig(role, credential);
+        if ("error" in result) {
+          const status = result.error === "unauthorized" ? 401 : result.error === "device_not_paired" ? 409 : result.error === "turn_not_configured" ? 503 : 502;
+          return json({ error: result.error }, status, headers);
+        }
+        return json({ iceServers: result.iceServers, expiresAt: result.expiresAt }, 200, headers);
       }
       if (path === "/api/device/connect") {
         const token=str(b,"deviceToken",128), pairId=str(b,"pairId",64);
