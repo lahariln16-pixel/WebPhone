@@ -8,6 +8,7 @@ interface Env {
   METERED_SECRET_KEY?: string;
 }
 type PairState = "waiting" | "paired" | "revoked";
+type IceConfigResult = { iceServers: unknown[]; expiresAt: number } | { error: string; retryAfter?: number };
 interface PairRecord { [key: string]: string | number | null;
   id: number; code_hash: string; browser_hash: string; device_name: string | null;
   device_token_hash: string | null; state: PairState; expires_at: number;
@@ -94,7 +95,7 @@ export class PairingSession extends DurableObject<Env> {
     return { state:row.state, deviceName:row.device_name, expiresAt:row.expires_at };
   }
   private turnCredentialPromise: Promise<{ iceServers?: unknown[]; error?: string; retryAfter?: number; expiresAt?: number }> | null = null;
-  async iceConfig(role: string, credential: string) {
+  async iceConfig(role: string, credential: string): Promise<IceConfigResult> {
     const row = this.ctx.storage.sql.exec<PairRecord>("SELECT * FROM pairing WHERE id=1").toArray()[0];
     if (!row || row.state !== "paired") return { error: "device_not_paired" };
     const suppliedHash = await hash(credential);
