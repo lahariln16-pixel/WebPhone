@@ -4,6 +4,8 @@ interface Env {
   PAIRINGS: DurableObjectNamespace<PairingSession>;
   PAIRING_INDEX: DurableObjectNamespace<PairingDirectory>;
   ALLOWED_ORIGINS?: string;
+  METERED_APP_NAME?: string;
+  METERED_SECRET_KEY?: string;
 }
 type PairState = "waiting" | "paired" | "revoked";
 interface PairRecord { [key: string]: string | number | null;
@@ -91,6 +93,43 @@ export class PairingSession extends DurableObject<Env> {
     if (row.state === "waiting" && row.expires_at < Date.now()) return { error:"pairing_expired" };
     return { state:row.state, deviceName:row.device_name, expiresAt:row.expires_at };
   }
+  private turnCredentialPromise: Promise<{ iceServers?: unknown[]; error?: string; retryAfter?: number; expiresAt?: number }> | null = null;
+  async iceConfig(role: string, credential: string) {
+    const row = this.ctx.storage.sql.exec<PairRecord>("SELECT * FROM pairing WHERE id=1").toArray()[0];
+    if (!row || row.state !== "paired") return { error: "device_not_paired" };
+    const suppliedHash = await hash(credential);
+    const expectedHash = role === "browser" ? row.browser_hash : role === "device" ? (row.device_token_hash ?? "") : "";
+    if (!expectedHash || !equal(expectedHash, suppliedHash)) return { error: "unauthorized" };
+    if (!this.env.METERED_APP_NAME || !this.env.METERED_SECRET_KEY) return { error: "turn_not_configured" };
+    if (!this.turnCredentialPromise) {
+      this.turnCredentialPromise = (async () => {
+        const now = Date.now();
+        let saved = await this.ctx.storage.get<{ username: string; apiKey: string; createdAt: number; expiresAt: number }>("meteredTurnCredential");
+        if (!saved || saved.expiresAt <= now + 60_000) {
+          const endpoint = `https://${this.env.METERED_APP_NAME}.metered.live/api/v1/turn/credential?secretKey=${encodeURIComponent(this.env.METERED_SECRET_KEY!)}`;
+          const created = await fetch(endpoint, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ expiryInSeconds: 86400, label: "webphone-" + (row.id ?? "pair") })
+          });
+          if (!created.ok) return { error: "turn_credential_creation_failed" };
+          const data = await created.json() as { username?: string; apiKey?: string };
+          if (!data.username || !data.apiKey) return { error: "turn_credential_invalid_response" };
+          saved = { username: data.username, apiKey: data.apiKey, createdAt: now, expiresAt: now + 86400_000 };
+          await this.ctx.storage.put("meteredTurnCredential", saved);
+        }
+        const ageMs = Date.now() - saved.createdAt;
+        if (ageMs < 120_000) return { error: "turn_credential_propagating", retryAfter: Math.max(5, Math.ceil((120_000 - ageMs) / 1000)) };
+        const configUrl = `https://${this.env.METERED_APP_NAME}.metered.live/api/v1/turn/credentials?apiKey=${encodeURIComponent(saved.apiKey)}`;
+        const configResponse = await fetch(configUrl);
+        if (!configResponse.ok) return { error: "turn_ice_config_unavailable" };
+        const iceServers = await configResponse.json() as unknown[];
+        if (!Array.isArray(iceServers) || iceServers.length === 0) return { error: "turn_ice_config_invalid" };
+        return { iceServers, expiresAt: saved.expiresAt };
+      })().finally(() => { this.turnCredentialPromise = null; });
+    }
+    return this.turnCredentialPromise;
+  }
   async authenticateDevice(token: string) {
     const row = this.ctx.storage.sql.exec<PairRecord>("SELECT * FROM pairing WHERE id=1").toArray()[0];
     if (!row || row.state !== "paired" || !row.device_token_hash || !equal(row.device_token_hash,await hash(token))) return { error:"device_revoked_or_invalid" };
@@ -177,6 +216,21 @@ export default {
         if (!token || !pairId || !/^[a-f0-9]{32}$/.test(pairId)) return json({error:"invalid_device_credentials"},400,headers);
         const result=await env.PAIRINGS.getByName(pairId).authenticateDevice(token);
         return "error" in result ? json(result,401,headers) : json(result,200,headers);
+      }
+      if (path === "/api/ice-config") {
+        const pairId = str(b, "pairId", 64);
+        const role = str(b, "role", 16);
+        const credential = str(b, "credential", 128);
+        if (!pairId || !/^[a-f0-9]{32}$/.test(pairId) || !credential || (role !== "browser" && role !== "device")) {
+          return json({ error: "invalid_ice_credentials" }, 400, headers);
+        }
+        const result = await env.PAIRINGS.getByName(pairId).iceConfig(role, credential);
+        if ("error" in result) {
+          const status = result.error === "unauthorized" ? 401 : result.error === "turn_credential_propagating" ? 503 : 502;
+          const responseHeaders = result.retryAfter ? { ...headers, "Retry-After": String(result.retryAfter) } : headers;
+          return json({ error: result.error, retryAfter: result.retryAfter }, status, responseHeaders);
+        }
+        return json({ iceServers: result.iceServers, expiresAt: result.expiresAt }, 200, headers);
       }
       const pairId=str(b,"pairId",64), secret=str(b,"browserSecret",128);
       if (!pairId || !/^[a-f0-9]{32}$/.test(pairId) || !secret) return json({error:"invalid_pair_credentials"},400,headers);
