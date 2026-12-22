@@ -138,7 +138,7 @@ class ScreenCaptureService : Service() {
         val wsBase = api.replaceFirst("https://", "wss://").replaceFirst("http://", "ws://")
         val url = "$wsBase/api/stream?pairId=$pairId&role=device&credential=$token"
         socket = http.newWebSocket(Request.Builder().url(url).build(), object : WebSocketListener() {
-            override fun onOpen(webSocket: WebSocket, response: Response) { main.post { createOffer() } }
+            override fun onOpen(webSocket: WebSocket, response: Response) { main.post { fetchIceConfigAndCreateOffer(api, pairId, token) } }
             override fun onMessage(webSocket: WebSocket, text: String) { main.post { handleSignal(JSONObject(text)) } }
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                 main.post { broadcastError(t.message ?: "Signaling connection failed") }
@@ -149,11 +149,59 @@ class ScreenCaptureService : Service() {
         })
     }
 
-    private fun createOffer() {
+    private fun fetchIceConfigAndCreateOffer(api: String, pairId: String, token: String, attempt: Int = 0) {
         if (stopped) return
-        val config = PeerConnection.RTCConfiguration(listOf(
-            PeerConnection.IceServer.builder("stun:stun.l.google.com:19302").createIceServer()
-        ))
+        val body = JSONObject().put("pairId", pairId).put("role", "device").put("credential", token).toString()
+        val requestBody = okhttp3.RequestBody.create(
+            okhttp3.MediaType.parse("application/json; charset=utf-8"), body
+        )
+        val request = Request.Builder().url(api.trimEnd('/') + "/api/ice-config")
+            .post(requestBody).build()
+        http.newCall(request).enqueue(object : okhttp3.Callback {
+            override fun onFailure(call: okhttp3.Call, e: java.io.IOException) {
+                main.post { if (!stopped) broadcastError("TURN configuration request failed: " + (e.message ?: "network error")) }
+            }
+            override fun onResponse(call: okhttp3.Call, response: Response) {
+                val raw = response.body?.string().orEmpty()
+                if (response.code == 503 && attempt < 12) {
+                    main.postDelayed({ fetchIceConfigAndCreateOffer(api, pairId, token, attempt + 1) }, 10_000)
+                    return
+                }
+                if (!response.isSuccessful) {
+                    main.post { if (!stopped) broadcastError("TURN configuration unavailable (" + response.code + ")") }
+                    return
+                }
+                try {
+                    val config = JSONObject(raw)
+                    val entries = config.getJSONArray("iceServers")
+                    val servers = mutableListOf<PeerConnection.IceServer>()
+                    for (i in 0 until entries.length()) {
+                        val item = entries.getJSONObject(i)
+                        val urlsValue = item.get("urls")
+                        val urls = if (urlsValue is JSONArray) {
+                            (0 until urlsValue.length()).map { urlsValue.getString(it) }
+                        } else listOf(urlsValue.toString())
+                        val username = item.optString("username")
+                        val password = item.optString("credential")
+                        urls.filter { it.isNotBlank() }.forEach { url ->
+                            val builder = PeerConnection.IceServer.builder(url)
+                            if (username.isNotBlank()) builder.setUsername(username)
+                            if (password.isNotBlank()) builder.setPassword(password)
+                            servers.add(builder.createIceServer())
+                        }
+                    }
+                    if (servers.isEmpty()) throw IllegalStateException("Metered returned no ICE servers")
+                    main.post { if (!stopped) createOffer(servers) }
+                } catch (e: Exception) {
+                    main.post { if (!stopped) broadcastError("Invalid TURN configuration: " + (e.message ?: "unknown error")) }
+                }
+            }
+        })
+    }
+
+    private fun createOffer(iceServers: List<PeerConnection.IceServer>) {
+        if (stopped) return
+        val config = PeerConnection.RTCConfiguration(iceServers)
         peer = factory?.createPeerConnection(config, object : PeerConnection.Observer {
             override fun onSignalingChange(state: PeerConnection.SignalingState) {}
             override fun onIceConnectionChange(state: PeerConnection.IceConnectionState) {
