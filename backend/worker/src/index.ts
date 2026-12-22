@@ -222,7 +222,9 @@ export default {
         if (!pairId || !/^[a-f0-9]{32}$/.test(pairId) || !credential || (role !== "browser" && role !== "device")) {
           return json({ error: "invalid_ice_credentials" }, 400, headers);
         }
-        const result = await env.PAIRINGS.getByName(pairId).iceConfig(role, credential, pairId);
+        const result = await env.PAIRINGS.getByName(pairId).iceConfig(role, credential, pairId) as
+          | { error: string }
+          | { iceServers: unknown[]; expiresAt: number };
         if ("error" in result) {
           const status = result.error === "unauthorized" ? 401 : result.error === "device_not_paired" ? 409 : result.error === "turn_not_configured" ? 503 : 502;
           return json({ error: result.error }, status, headers);
