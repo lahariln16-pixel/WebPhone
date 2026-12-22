@@ -47,6 +47,7 @@ class ScreenCaptureService : Service() {
     private var egl: EglBase? = null
     private var stopped = false
     private val pendingRemoteIce = mutableListOf<IceCandidate>()
+    private var localIceCandidateCount = 0
     // A previous remote description can still be present while a new ICE restart
     // offer/answer is being applied. Buffer candidates until the new SDP is ready.
     @Volatile private var remoteDescriptionPending = false
@@ -206,6 +207,7 @@ class ScreenCaptureService : Service() {
 
     private fun createOffer(iceServers: List<PeerConnection.IceServer>) {
         if (stopped) return
+        localIceCandidateCount = 0
         val config = PeerConnection.RTCConfiguration(iceServers)
         peer = factory?.createPeerConnection(config, object : PeerConnection.Observer {
             override fun onSignalingChange(state: PeerConnection.SignalingState) {}
@@ -213,10 +215,19 @@ class ScreenCaptureService : Service() {
                 broadcastStatus("WebRTC: " + state.name.lowercase())
             }
             override fun onIceConnectionReceivingChange(receiving: Boolean) {}
-            override fun onIceGatheringChange(state: PeerConnection.IceGatheringState) {}
+            override fun onIceGatheringChange(state: PeerConnection.IceGatheringState) {
+                socket?.send(JSONObject().put("type", "ice-diagnostic")
+                    .put("event", "gathering").put("state", state.name.lowercase())
+                    .put("localCandidates", localIceCandidateCount).toString())
+            }
             override fun onIceCandidate(candidate: IceCandidate) {
-                socket?.send(JSONObject().put("type", "ice").put("candidate", candidate.sdp)
-                    .put("sdpMid", candidate.sdpMid).put("sdpMLineIndex", candidate.sdpMLineIndex).toString())
+                localIceCandidateCount += 1
+                val accepted = socket?.send(JSONObject().put("type", "ice").put("candidate", candidate.sdp)
+                    .put("sdpMid", candidate.sdpMid).put("sdpMLineIndex", candidate.sdpMLineIndex).toString()) == true
+                socket?.send(JSONObject().put("type", "ice-diagnostic")
+                    .put("event", "candidate").put("localCandidates", localIceCandidateCount)
+                    .put("candidateSendAccepted", accepted).toString())
+                broadcastStatus("ICE candidates: $localIceCandidateCount · signaling send " + if (accepted) "queued" else "failed")
             }
             override fun onIceCandidatesRemoved(candidates: Array<out IceCandidate>) {}
             override fun onAddStream(stream: MediaStream) {}

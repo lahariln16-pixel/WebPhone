@@ -258,6 +258,13 @@ export default function ScreenMirror() {
           for (const candidate of pendingIce.current) await peer.current.addIceCandidate(candidate);
           pendingIce.current = [];
           setStatus("ICE recovery answer received · checking media…");
+        } else if (message.type === "ice-diagnostic") {
+          const diagnostic = message as { event?: string; state?: string; localCandidates?: number; candidateSendAccepted?: boolean };
+          const phoneCount = Number.isFinite(diagnostic.localCandidates) ? diagnostic.localCandidates : 0;
+          setIceDiagnostics("Phone ICE " + (diagnostic.event === "gathering" ? (diagnostic.state || "gathering") : "candidate") +
+            " · phone candidates " + phoneCount +
+            (diagnostic.candidateSendAccepted === undefined ? "" : diagnostic.candidateSendAccepted ? " · signaling queued" : " · signaling send failed") +
+            " · browser local " + iceCandidateCounts.current.local + " · browser remote " + iceCandidateCounts.current.remote);
         } else if (message.type === "ice" && message.candidate) {
           const candidate = { candidate: message.candidate, sdpMid: message.sdpMid, sdpMLineIndex: message.sdpMLineIndex };
           // Count candidates as soon as they arrive, including candidates that
